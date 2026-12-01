@@ -3633,6 +3633,15 @@ COLD static void open_page(int b)
     grp_last[b] = (uint8_t)at;
     sticky = l[at];
 }
+COLD static void song_line_mute(int on)
+{
+    if (Q.song_rec) { say_bad("SONG REC RUNNING"); return; }
+    if (!Q.song_n) { say_bad("KNOB 4: ADD LINES"); return; }
+    int line = sg_cur < Q.song_n ? sg_cur : Q.song_n - 1;
+    uint8_t bit = (uint8_t)(1u << trk);
+    seq_song_ev *e = &Q.song[line];
+    e->mute = (uint8_t)((e->mute & ~bit) | (on ? bit : 0));
+}
 COLD static void buttons(void)
 {
     uint32_t rel, pr = panel_button_edges(&rel);
@@ -3688,6 +3697,10 @@ COLD static void buttons(void)
     }
     for (int b = 0; b < 14; b++) {
         if (!(pr & (1u << b))) continue;
+        if ((b == BTN_OCT_DOWN || b == BTN_OCT_UP) && sticky == PG_SONG2 && !lay()) {
+            song_line_mute(b == BTN_OCT_DOWN);
+            continue;
+        }
         switch (b) {
         case BTN_OCT_DOWN:
             if (lay_on(BTN_FX)) layer_used = 1;              /* (FX: the reverb throw, above) */
