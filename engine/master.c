@@ -154,7 +154,7 @@ static void dust_block(gb_sound *s, float *ml, float *mr)
             ph -= 1.0f;
             /* (3.1.8: what is below its coarsest step is nothing, before the curve squares it: the last of a reverb,
              * squared, is below what a float holds) */
-            h0 = gb_absf(ml[n]) < 1e-6f ? 0.0f : gb_sat(ml[n] * drive) * out_g; h1 = gb_absf(mr[n]) < 1e-6f ? 0.0f : gb_sat(mr[n] * drive) * out_g;
+            h0 = gb_absf(ml[n]) < 1e-6f ? 0.0f : gb_sat(ml[n] * (1.0f / GB_BUS) * drive) * out_g; h1 = gb_absf(mr[n]) < 1e-6f ? 0.0f : gb_sat(mr[n] * (1.0f / GB_BUS) * drive) * out_g;
             h0 = (float)(int32_t)(h0 * lv + (h0 >= 0.0f ? 0.5f : -0.5f)) * ilv;
             h1 = (float)(int32_t)(h1 * lv + (h1 >= 0.0f ? 0.5f : -0.5f)) * ilv;
         }
@@ -168,7 +168,7 @@ static void dust_block(gb_sound *s, float *ml, float *mr)
          * denormals after every sound, and the bias left in would be a trace on the master bus) */
         lp0 += (h0 + nz + ck + GB_BIAS - lp0) * a; lp1 += (h1 + nz + ck + GB_BIAS - lp1) * a;
         ck *= 0.55f;
-        ml[n] = lp0 - GB_BIAS; mr[n] = lp1 - GB_BIAS;
+        ml[n] = (lp0 - GB_BIAS) * GB_BUS; mr[n] = (lp1 - GB_BIAS) * GB_BUS;
     }
     s->du_ph = ph; s->du_hold[0] = h0; s->du_hold[1] = h1; s->du_seed = sd; s->du_click = gb_flush(ck);
     s->du_lp[0] = lp0; s->du_lp[1] = lp1;
@@ -385,13 +385,13 @@ static void fx_simple(gb_sound *s, float *wl, float *wr)
         for (int n = 0; n < GB_BLOCK; n++) {
             float m = (wl[n] + wr[n]) * 0.5f;
             m = svf_lp(&l, st + 2, svf_hp(&h, st, m));
-            wl[n] = wr[n] = gb_sat(m * 3.0f) * 0.55f;
+            wl[n] = wr[n] = gb_sat(m * (3.0f / GB_BUS)) * (0.55f * GB_BUS);
         }
         break; }
     case PK_CRUSH:
         for (int n = 0; n < GB_BLOCK; n++) {
-            wl[n] = (float)(int32_t)(wl[n] * 16.0f + (wl[n] >= 0.0f ? 0.5f : -0.5f)) * (1.0f / 16.0f);
-            wr[n] = (float)(int32_t)(wr[n] * 16.0f + (wr[n] >= 0.0f ? 0.5f : -0.5f)) * (1.0f / 16.0f);
+            wl[n] = (float)(int32_t)(wl[n] * (16.0f / GB_BUS) + (wl[n] >= 0.0f ? 0.5f : -0.5f)) * (GB_BUS / 16.0f);
+            wr[n] = (float)(int32_t)(wr[n] * (16.0f / GB_BUS) + (wr[n] >= 0.0f ? 0.5f : -0.5f)) * (GB_BUS / 16.0f);
         }
         break;
     case PK_ALIAS:                                              /* a sample kept for six: ~7 kHz, unfiltered */

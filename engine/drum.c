@@ -86,15 +86,14 @@ static int usr_zone(int k, int gm)                /* a user slot's zone for a ke
 /* (3.4.0, Sam: "the drum kits barely heard, above all the kicks, even with the drums higher than the other tracks")
  * the kits 3 times (+9.5 dB) as loud as before (0.5), so that the drum track at the synths' level (45) is heard over
  * them; a new project's drums at 45 like the others (were 85), a project from before scaled down to sound as it did
- * (app/project.c); the kicks (lanes 1-2) +3 dB more */
+ * (app/project.c) */
 #define GB_DRUM_GAIN 1.5f
-#define GB_KICK_GAIN 1.41f
 GB_SMALL static void drum_start(gb_voice *v, const gb_patch *p, int fresh)
 {
     (void)fresh;
     int lane = v->note & 15, kit = gb_ev(p, 0), tune = gb_ev(p, 1) + p->dtune[lane];
     int ds = gb_ev(p, 2) + GB_DDEC(p->ddec[lane]); ds = ds < -4 ? -4 : ds > 3 ? 3 : ds;
-    float vel = v->vel, lg = vel * (lane < 2 ? GB_DRUM_GAIN * GB_KICK_GAIN : GB_DRUM_GAIN);   /* (3.4.0) the hit's gain */
+    float vel = v->vel, lg = vel * GB_DRUM_GAIN;   /* (3.4.0) the hit's gain */
     { int dl = gb_dlev(p->ddec[lane]); if (dl) lg *= gb_db((float)dl); }   /* (3.4.2, #25) the sound's own level */
     if (kit < GB_KIT_SAMPLED || (kit >= GB_KIT_USR && kit < GB_KIT_SYN)) {   /* the GM sampled kit, a user slot's kit */
         memset(&v->s.dsmp, 0, sizeof v->s.dsmp);

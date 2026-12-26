@@ -395,13 +395,16 @@ int sloop_import(const uint8_t *const sections[4], const uint8_t *work, seq_t *q
         int pi = sloop_sound(src, t, s);                 /* the sound: SLOOP's own, value for value */
         if (preset_of) preset_of[t] = pi;
         if (t < 3) {
-            sm_set(&k->level, (float)clampi(par(tk, SL_LEVEL), 0, 127) * (1.0f / 127.0f));
+            /* (3.4.5) its LEVEL: half a dB a step; 104, its default, as loud as our 0.45 (engine.h GB_UP_SYNTH, measured) */
+            int lv = clampi(par(tk, SL_LEVEL), 0, 118); float lf = lv ? 1.0f : 0.0f;   /* (118: 1) */
+            while (lv && lv++ < 118) lf *= 0.944061f;
+            sm_set(&k->level, lf);
             sm_set(&k->pan, 0.5f + (float)clampi(par(tk, SL_PAN), -64, 63) * (1.0f / 128.0f));
             sm_set(&k->send_cho, (float)clampi(par(tk, SL_CHOR), 0, 127) * (1.0f / 127.0f));
             sm_set(&k->send_dly, (float)clampi(par(tk, SL_DLY), 0, 127) * (1.0f / 127.0f));
             sm_set(&k->send_rev, (float)clampi(par(tk, SL_REV), 0, 127) * (1.0f / 127.0f));
         } else {                                         /* the drums: GLO > DRUMS (LVL, REV, DLY) */
-            sm_set(&k->level, (float)clampi(rd16(g + 2 * 25), 0, 127) * (1.0f / 381.0f));   /* (3.4.0: our kits 3 x louder: as SLOOP 2.8 played them) */
+            sm_set(&k->level, (float)clampi(rd16(g + 2 * 25), 0, 127) * (0.0023f));   /* (3.4.5: 100, its default, as loud as it played it) */
             sm_set(&k->send_rev, (float)clampi(rd16(g + 2 * 26), 0, 127) * (1.0f / 127.0f));
             sm_set(&k->send_dly, (float)clampi(src[73], 0, 127) * (1.0f / 127.0f));
         }

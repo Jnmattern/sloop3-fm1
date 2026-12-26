@@ -104,6 +104,7 @@ static inline int pin_read(int p, int n) { return (int)((GPIO(p, G_IN) >> n) & 1
 #define C1_EMU_USP_H  REG32(0x1EEF2E0u)
 #define C1_EMU_USP_L  REG32(0x1EEF2E4u)
 #define DBG_WR_EN     REG32(0x1EEE240u)    /* bit 0: debug registers writable; writing 0xE7 toggles it */
+#define DBG_MSG       REG32(0x1EEE244u)    /* the causes found (cleared by DBG_MSG_CLR) */
 #define DBG_MSG_CLR   REG32(0x1EEE248u)
 #define DBG_EN        REG32(0x1EEE340u)
 #define C0_WR_LIMIT_EN REG32(0x1EEE348u)   /* bit 2: the top of RAM write-protected; bits 0, 1: write limits 0 and 1 */

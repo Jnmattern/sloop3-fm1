@@ -25,7 +25,6 @@ static struct {
 #define CHECK(fn, arg, req) ((uint32_t)(uintptr_t)(fn) ^ (arg) ^ (req) * 0x9E3779B1u)
 #define NONCE 0x43315259u                                    /* "C1RY" */
 static int running;
-static uint32_t saved_entry, entry_saved;
 
 static uint32_t cnum(void) { uint32_t v; __asm__ volatile("%0 = cnum" : "=r"(v)); return v; }
 
@@ -78,10 +77,15 @@ __attribute__((section(".xtext.cpu0"))) void cpu0_traps_quiet(void)   /* (once, 
     int was = dbg_open();
     C0_EMU_CON &= ~((1u << 2) | (0x1Fu << 16));
     C0_WR_LIMIT_EN &= ~3u;
+    DBG_EN &= ~DBG_BUS_BITS;                                 /* (3.4.5) nor the bus traps an earlier firmware armed: a wrong read of the
+                                                              * second core's stopped the first one too */
     CSYNC();
     dbg_close(was);
 }
 
+/* (3.4.5) registers only: it put its entry word back, at the top of RAM, after the start had closed that area again: on a
+ * FM-1 where it is write-protected, giving the core up while playing was a fault of its own, a restart. SLOOP 2.8.5 leaves
+ * the word there, and nothing reads it before the next start writes it */
 /* hold it: the late bus-error causes a hold can raise are masked, then cleared (pi32v2-isa's stop procedure) */
 void cpu1_stop(void)
 {
@@ -98,7 +102,6 @@ void cpu1_stop(void)
     DBG_EN = en;
     dbg_close(was);
     running = 0;
-    if (entry_saved) { C1_ENTRY = saved_entry; entry_saved = 0; }   /* the retained area as we found it */
 }
 
 int cpu1_start(void)
@@ -116,7 +119,6 @@ int cpu1_start(void)
     PC_LIMIT0_L = 0; PC_LIMIT0_H = 0xFFFFFFFFu; PC_LIMIT1_L = 0; PC_LIMIT1_H = 0xFFFFFFFFu;
     C0_WR_LIMIT_EN &= ~4u;
     dbg_close(was);
-    saved_entry = C1_ENTRY; entry_saved = 1;
     C1_ENTRY = (uint32_t)(uintptr_t)cpu1_entry;
     uint32_t div = SYS_DIV;
     SYS_DIV = div | 8u;
@@ -153,13 +155,35 @@ int cpu1_run(cpu1_fn fn, uint32_t arg)
 
 int cpu1_wait(uint32_t timeout_us)
 {
-    /* a misread mailbox is read again at once: the job runs when it reads true, and never twice */
+    /* (3.4.5, issues #40, #57) one misread, and it is given up, as SLOOP 2.8.3 does: before, the mailbox was read again
+     * and the core kept, but a core that reads the mailbox wrong reads its own code and the voices wrong too: a fault,
+     * a restart, and again at the next start */
     uint32_t t0 = time_ticks(), lim = timeout_us * time_mhz();
     for (;;) {
         CSYNC();
+        if (mb.refused) return -2;
         if (mb.done == mb.request) return 0;
-        if ((uint32_t)(time_ticks() - t0) >= lim) return mb.refused ? -2 : -1;
+        if ((uint32_t)(time_ticks() - t0) >= lim) return -1;
     }
+}
+
+/* (3.4.5) before it is trusted with the voices: the same 128 KB (at most) of our code summed by both cores at the same time, eight
+ * times (~10 ms): a core that reads some words wrong is found here rather than in a song */
+extern const uint32_t _start[], __text_end[];               /* (fw/ram.ld) */
+static volatile uint32_t ck_sum;
+static uint32_t ck_add(void) { uint32_t s = 0; const volatile uint32_t *p = _start; uint32_t n = (uint32_t)(__text_end - _start); if (n > 32768u) n = 32768u; for (uint32_t i = 0; i < n; i++) s = (s << 1 | s >> 31) ^ p[i]; return s; }
+static void ck_job(uint32_t arg) { ck_sum = ck_add() ^ arg; }
+__attribute__((section(".xtext.cpu1"))) int cpu1_check(void)           /* (once, at the start) */
+{
+    for (uint32_t k = 1; k <= 8u; k++) {
+        ck_sum = 0;
+        if (!cpu1_run(ck_job, k * 0x01010101u)) return 0;
+        uint32_t mine = ck_add();
+        if (cpu1_wait(50000u) != 0) return 0;
+        CSYNC();
+        if (ck_sum != (mine ^ k * 0x01010101u)) return 0;
+    }
+    return 1;
 }
 
 uint32_t cpu1_jobs(void) { CSYNC(); return mb.jobs; }

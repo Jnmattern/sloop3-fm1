@@ -13,3 +13,15 @@ isr_tick:
 	{psr, rets, reti} = [sp++]
 	csync
 	rti
+
+/* (3.4.5) a processor fault: every register kept in a frame, irq.c's fault_c told; it does not return (the frame's
+ * order as Felucca's fm1_vec.S, by Leo Kuroshita, GPL-3.0) */
+	.section .text.isr_fault,"ax",@progbits
+	.globl isr_fault
+	.balign 2
+isr_fault:
+	[--sp] = {sp, ssp, usp, icfg, psr, rets, retx, rete, reti}
+	[--sp] = {r15-r0}
+	r0 = sp
+	call fault_c
+1:	goto 1b

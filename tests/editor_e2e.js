@@ -20,8 +20,8 @@ let fails = 0; const check = (c, w) => { console.log((c ? 'ok   ' : 'FAIL ') + w
   const errors = []; pg.on('pageerror', e => errors.push(String(e))); pg.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   await pg.exposeFunction('twinSend', a => tw.stdin.write('M ' + a.map(x => x.toString(16)).join(' ') + '\n'));
   /* the twin's packets, joined into messages for the page */
-  let sx = null;
-  deliver = bytes => { for (const b of bytes) { if (b === 0xF0) sx = []; if (sx) { sx.push(b); if (b === 0xF7) { const m = sx; sx = null; pg.evaluate(m => window.__twinIn(m), m).catch(() => {}); } } } };
+  let sx = null, twice = 0;
+  deliver = bytes => { for (const b of bytes) { if (b === 0xF0) sx = []; if (sx) { sx.push(b); if (b === 0xF7) { const m = sx; sx = null; for (let k = 0; k <= twice; k++) pg.evaluate(m => window.__twinIn(m), m).catch(() => {}); } } } };
   await pg.addInitScript(() => {
     const inp = { name: 'Felucca', onmidimessage: null }, out = { name: 'Felucca', send: d => window.twinSend(Array.from(d)) };   /* (issue #2: the name a Mac kept from SLOOP 2.8) */
     window.__twinIn = m => { if (inp.onmidimessage) inp.onmidimessage({ data: Uint8Array.from(m) }); };
@@ -248,6 +248,15 @@ let fails = 0; const check = (c, w) => { console.log((c ? 'ok   ' : 'FAIL ') + w
     check(await pg.evaluate(() => !F.dirty && F.src === 2), 'FM6: the bank saved');
     await pg.evaluate(() => live(10, 0, 2004 & 255, 2004 >> 8)); await pg.waitForTimeout(700);
     check(await pg.evaluate(() => LV && (LV.t[0].preset & 0x7FFF) === 2004 && soundName(LV.t[0]) === 'E2E VC 5'), 'FM6: voice 5 on track 1, named (' + await pg.evaluate(() => LV && LV.t[0].preset + ' ' + soundName(LV.t[0])) + ')');
+  }
+  /* 3.4.5, issue #65: every answer come twice: the banks still read, saved and read back; HEAR IT plays the track of that slot */
+  {
+    twice = 1;
+    const o = await pg.evaluate(async () => { try { await fRead(); const was = fName(4); await bankRead(1); fVoice(26).set(fVoice(4)); F.img.set(w32(F.used), 8); await bankWrite(0, F.img); await sleep(1500); await fRead(); return was + '|' + fName(26); } catch (e) { return e.message; } });
+    check(o === 'E2E VC 5|E2E VC 5', 'FM6: answers that come twice change nothing (' + o + ')');
+    twice = 0; await pg.waitForTimeout(300);
+    const h = await pg.evaluate(async () => { const n = []; const f = out.send; out.send = d => { if (d[0] !== 0xF0) n.push(d[0]); f(d); }; await fHear(4); await fHear(9); out.send = f; return n.join(); });
+    check(h === '144,128', 'FM6: HEAR IT plays its note on the track that has the voice, none without (' + h + ')');
   }
   await tab('theme'); await shot('theme');
   /* 4.0.8: the 5 tracks' colours (synth 4 at bytes 34-35), sent and read back; the previews drawn */

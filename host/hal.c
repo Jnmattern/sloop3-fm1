@@ -361,27 +361,35 @@ static void *c1_main(void *a)
     }
     return 0;
 }
+/* (3.4.5) a second core that goes wrong (TWIN_C1BAD=n: its nth job after the check reads wrong; TWIN_C1BAD=-n: it stops
+ * in a fault; TWIN_C1BAD=0: the check at the start finds it) */
+static long c1_bad = 1L << 40; static int c1_on; fault_rec fault_last; int tw_c1_stops;
+void fault_init(void) { }
+int cpu1_check(void) { const char *e = getenv("TWIN_C1BAD"); if (e) c1_bad = atol(e); return !(e && c1_bad == 0); }
 int cpu1_start(void)
 {
     const char *e = getenv("TWIN_CPU1");
+    c1_on = 1;
     if (e && !strcmp(e, "thread")) { pthread_t t; c1_thread = 1; pthread_create(&t, 0, c1_main, 0); }
     return 0;
 }
-int cpu1_running(void) { return 1; }
+int cpu1_running(void) { return c1_on; }
 int cpu1_run(cpu1_fn fn, uint32_t arg)
 {
+    if (!c1_on) return 0;
     if (!c1_thread) { job = fn; job_arg = arg; return 1; }
     pthread_mutex_lock(&c1_mx); job = fn; job_arg = arg; c1_busy = 1; pthread_cond_broadcast(&c1_cv); pthread_mutex_unlock(&c1_mx);
     return 1;
 }
 int cpu1_wait(uint32_t t)
 {
-    (void)t;
+    if (c1_bad > 0 && c1_bad < 1L << 40 && jobs >= (uint32_t)c1_bad) { job = 0; return -2; }
+    if (c1_bad < 0 && jobs >= (uint32_t)-c1_bad) { job = 0; fault_last = (fault_rec){ FAULT_MAGIC, 1, 0x01C3A2B4u, 0 }; adv((uint64_t)t * 1000u); return -1; }
     if (!c1_thread) { if (job) { cpu1_fn f = job; job = 0; f(job_arg); jobs++; } return 0; }
     pthread_mutex_lock(&c1_mx); while (c1_busy) pthread_cond_wait(&c1_cv, &c1_mx); pthread_mutex_unlock(&c1_mx);
     return 0;
 }
-void cpu1_stop(void) { job = 0; }
+void cpu1_stop(void) { job = 0; if (c1_on) tw_c1_stops++; c1_on = 0; }
 void cpu0_traps_quiet(void) {}
 uint32_t cpu1_jobs(void) { return jobs; }
 uint32_t cpu1_misreads(void) { return 0; }

@@ -194,7 +194,7 @@ static void output_test(void)
 {
     printf("G1 output\n");
     reset(); va_patch(0, 0.4f, 0.0f, 0.9f);
-    sm_jump(&S.trk[0].level, 0.0003f);                    /* about -75 dBFS */
+    sm_jump(&S.trk[0].level, 0.0003f / 8.0f);             /* about -75 dBFS (3.4.5: the synths 18 dB up) */
     snd_note_on(&S, GB_OWNER(OWN_KEY, 0), 0, 60, 1.0f);
     double err = 0; int n = 0;
     for (int b = 0; b < 300; b++) {
@@ -370,29 +370,29 @@ static void master_test(void)
 {
     printf("master: DUST, DUCK, the filters, the throws\n");
     static int32_t ref[200][GB_BLOCK * 2];
-    reset(); sm_jump(&S.master, 1.0f); play_some();
+    reset(); sm_jump(&S.master, 0.125f); play_some();
     for (int b = 0; b < 200; b++) snd_render(&S, ref[b]);
-    reset(); sm_jump(&S.master, 1.0f); play_some(); S.dust = 0.0f; S.duck = 0.0f; sm_jump(&S.mfilt, 0.0f);
+    reset(); sm_jump(&S.master, 0.125f); play_some(); S.dust = 0.0f; S.duck = 0.0f; sm_jump(&S.mfilt, 0.0f);
     int same = 1; for (int b = 0; b < 200; b++) { snd_render(&S, out); if (memcmp(out, ref[b], sizeof out)) same = 0; }
     CHECK(same, "everything at zero: not the same sound");
-    reset(); sm_jump(&S.master, 1.0f); play_some(); run(20, 0, 0); double h0 = hf_energy(200);
-    reset(); sm_jump(&S.master, 1.0f); play_some(); sm_jump(&S.mfilt, -0.7f); run(20, 0, 0); double h1 = hf_energy(200);
-    reset(); sm_jump(&S.master, 1.0f); play_some(); sm_jump(&S.trk[1].filt, -0.7f); run(20, 0, 0); double h2 = hf_energy(200);
-    reset(); sm_jump(&S.master, 1.0f); play_some(); sm_jump(&S.mfilt, 0.7f); run(20, 0, 0); double r3 = blk_rms(200);
-    reset(); sm_jump(&S.master, 1.0f); play_some(); run(20, 0, 0); double r0 = blk_rms(200);
+    reset(); sm_jump(&S.master, 0.125f); play_some(); run(20, 0, 0); double h0 = hf_energy(200);
+    reset(); sm_jump(&S.master, 0.125f); play_some(); sm_jump(&S.mfilt, -0.7f); run(20, 0, 0); double h1 = hf_energy(200);
+    reset(); sm_jump(&S.master, 0.125f); play_some(); sm_jump(&S.trk[1].filt, -0.7f); run(20, 0, 0); double h2 = hf_energy(200);
+    reset(); sm_jump(&S.master, 0.125f); play_some(); sm_jump(&S.mfilt, 0.7f); run(20, 0, 0); double r3 = blk_rms(200);
+    reset(); sm_jump(&S.master, 0.125f); play_some(); run(20, 0, 0); double r0 = blk_rms(200);
     printf("  highs: %.3g open, %.3g master LP, %.3g track LP; level %.3g open, %.3g master HP\n", h0, h1, h2, r0, r3);
     CHECK(h1 < h0 * 0.1 && h2 < h0 * 0.1, "the low-pass did not take the highs");
     CHECK(r3 < r0 * 0.5, "the high-pass did not take the body");
     /* the filter swept from end to end: no click */
-    reset(); sm_jump(&S.master, 1.0f); play_some(); run(10, 0, 0);
+    reset(); sm_jump(&S.master, 0.125f); play_some(); run(10, 0, 0);
     float worst = 0, ms;
     for (int i = 0; i <= 40; i++) { sm_set(&S.mfilt, -1.0f + 0.05f * (float)i); run(4, &ms, 0); if (ms > worst) worst = ms; }
     CHECK(worst < 0.25f, "the filter swept: a step of %.3f", worst);
-    reset(); sm_jump(&S.master, 1.0f); play_some(); S.dust = 1.0f; S.playing = 1; run(20, 0, 0);
+    reset(); sm_jump(&S.master, 0.125f); play_some(); S.dust = 1.0f; S.playing = 1; run(20, 0, 0);
     float pk; run(200, &ms, &pk);
     CHECK(pk > 0.01f && pk < 1.0f, "DUST: the sound goes on (peak %.3f)", pk);
     /* DUCK: the synths dip after a kick, and come back */
-    reset(); sm_jump(&S.master, 1.0f); va_patch(1, 0.5f, 0.0f, 0.3f); sm_jump(&S.trk[1].level, 0.6f); S.trk[3].patch.engine = ENG_DRUM;
+    reset(); sm_jump(&S.master, 0.125f); va_patch(1, 0.5f, 0.0f, 0.3f); sm_jump(&S.trk[1].level, 0.6f); S.trk[3].patch.engine = ENG_DRUM;
     sm_jump(&S.trk[3].level, 0.0f); S.duck = 1.0f; S.beat = 22050.0f;
     snd_note_on(&S, GB_OWNER(OWN_KEY, 0), 1, 57, 0.8f); run(40, 0, 0);
     double before = blk_rms(20);
@@ -401,15 +401,15 @@ static void master_test(void)
     printf("  DUCK: %.3g before, %.3g after the kick, %.3g later\n", before, during, after);
     CHECK(during < before * 0.5 && after > before * 0.8, "DUCK did not pump");
     /* the chorus: a send, so the dry centre gains a wide wet image (left and right differ) */
-    reset(); sm_jump(&S.master, 1.0f); va_patch(1, 0.6f, 0.0f, 0.3f); sm_jump(&S.trk[1].level, 0.6f); sm_jump(&S.trk[1].send_cho, 1.0f);
+    reset(); sm_jump(&S.master, 0.125f); va_patch(1, 0.6f, 0.0f, 0.3f); sm_jump(&S.trk[1].level, 0.6f); sm_jump(&S.trk[1].send_cho, 1.0f);
     snd_note_on(&S, GB_OWNER(OWN_KEY, 0), 1, 57, 0.8f); run(60, 0, 0);
     double side = 0; for (int i = 0; i < 100; i++) { snd_render(&S, out); for (int n = 0; n < GB_BLOCK; n++) side += fabsf(snd_last_l[n] - snd_last_r[n]); }
     CHECK(side > 1.0, "the chorus made no stereo (%.3g)", side);
     /* the echo throw: no send, and still an echo while held */
-    reset(); sm_jump(&S.master, 1.0f); va_patch(1, 0.6f, 0.0f, 0.02f); sm_jump(&S.trk[1].level, 0.6f);
+    reset(); sm_jump(&S.master, 0.125f); va_patch(1, 0.6f, 0.0f, 0.02f); sm_jump(&S.trk[1].level, 0.6f);
     snd_note_on(&S, GB_OWNER(OWN_KEY, 0), 1, 57, 0.8f); run(20, 0, 0); snd_note_off(&S, GB_OWNER(OWN_KEY, 0), 1, 57); run(100, 0, 0);
     double dry = blk_rms(300);
-    reset(); sm_jump(&S.master, 1.0f); va_patch(1, 0.6f, 0.0f, 0.02f); sm_jump(&S.trk[1].level, 0.6f); sm_set(&S.throw_dly, 1.0f);
+    reset(); sm_jump(&S.master, 0.125f); va_patch(1, 0.6f, 0.0f, 0.02f); sm_jump(&S.trk[1].level, 0.6f); sm_set(&S.throw_dly, 1.0f);
     snd_note_on(&S, GB_OWNER(OWN_KEY, 0), 1, 57, 0.8f); run(20, 0, 0); snd_note_off(&S, GB_OWNER(OWN_KEY, 0), 1, 57); run(100, 0, 0);
     double thrown = blk_rms(300);
     CHECK(thrown > dry * 5 + 1e-4, "the echo throw made no echo (%.3g vs %.3g)", thrown, dry);
@@ -439,7 +439,7 @@ static void punch_test(void)
     float worst = 0; int bad = -1, idle = 0;
     static float ref[200 * GB_BLOCK];
     for (int fx = -1; fx < PK_N; fx++) {
-        reset(); sm_jump(&S.master, 1.0f); S.beat = 11025.0f;     /* (240 BPM: the echo heard within the window) */ S.grid = 0.0f; play_some(); sm_jump(&S.trk[1].send_rev, 0.3f); sm_jump(&S.trk[1].send_dly, 0.3f);
+        reset(); sm_jump(&S.master, 0.125f); S.beat = 11025.0f;     /* (240 BPM: the echo heard within the window) */ S.grid = 0.0f; play_some(); sm_jump(&S.trk[1].send_rev, 0.3f); sm_jump(&S.trk[1].send_dly, 0.3f);
         snd_note_on(&S, GB_OWNER(OWN_KEY, 0), 3, 0, 1.0f);
         run(60, 0, 0);
         float ms, pk, m = 0; double d = 0;
@@ -449,7 +449,7 @@ static void punch_test(void)
             for (int n = 0; n < GB_BLOCK; n++) { if (fx < 0) ref[b * GB_BLOCK + n] = snd_last_l[n]; else d += fabs(snd_last_l[n] - ref[b * GB_BLOCK + n]); }
         }
         if (fx < 0) continue;
-        if (d < 1.0) { idle++; printf("  effect %d changed nothing (%.3g)\n", fx, d); }
+        if (d < 0.125) { idle++; printf("  effect %d changed nothing (%.3g)\n", fx, d); }
         snd_punch(&S, -1);
         for (int b = 0; b < 40; b++) { S.grid += GB_BLOCK; run(1, &ms, &pk); if (ms > m) m = ms; }
         if (S.pk.fx >= 0 || S.freeze || S.hist_stop || S.pk.lend) { CHECK(0, "punch-in %d did not come back to rest", fx); }
@@ -781,7 +781,7 @@ static void usr_test(void)
 static float slc_buf[96000];
 static int slice_play(int e[8], int note, int hold_blocks, int blocks, float *keep)
 {
-    reset(); sm_jump(&S.master, 1.0f); sm_jump(&S.trk[1].level, 1.0f);
+    reset(); sm_jump(&S.master, 0.125f); sm_jump(&S.trk[1].level, 1.0f);
     gb_patch *p = &S.trk[1].patch; gb_patch_default(p, ENG_SLICE);
     for (int k = 0; k < 8; k++) gb_patch_set(p, SP_E0 + k, e[k]);
     gb_patch_set(p, SP_ATK, 0); gb_patch_set(p, SP_SUS, 127); gb_patch_set(p, SP_REL, 0);

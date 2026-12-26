@@ -71,18 +71,27 @@ static const char NAME[] = "SLOOP 3 Update";
 #else
 static const uint8_t DEV[18] = {
     18, 1, 0x10, 0x01, 0, 0, 0, PKT, 0x09, 0x12, 0x01, 0x00,     /* USB 1.1; vendor 0x1209 (pid.codes), product 0x0001 */
-    0x10, 0x03, 0, 1, 0, 1 };                                    /* device 3.10 (with the audio input: a host that
-                                                                  * kept 3.00's descriptors asks again); name: string 1 */
+    0x45, 0x03, 0, 1, 0, 1 };                                    /* device 3.45 (3.4.5, the interfaces in another order: a
+                                                                  * host that kept 3.10's descriptors asks again); name: string 1 */
+/* (3.4.5, issue #60, by jalivert) the audio's streaming interface is 1, the MIDI one 2. macOS 13 to 15 drop the MIDI
+ * interface from the audio control header's list while they walk it, and give up before any audio stream numbered after
+ * it: no audio input there, whatever the list's order (Felucca's #67, bisected by darosh; the same fix in Felucca
+ * 1.8.3). Windows, Linux and macOS 26 take each interface on its own. MIDI stays in the list: Linux makes a MIDI port
+ * only for an interface it names */
 #define CONF_LEN 178
 static const uint8_t CONF[CONF_LEN] = {
     9, 2, CONF_LEN, 0, 3, 1, 0, 0x80, 50,                        /* 3 interfaces, bus powered, 100 mA */
     9, 4, 0, 0, 0, 1, 1, 0, 0,                                   /* audio control */
-    10, 0x24, 1, 0x00, 0x01, 31, 0, 2, 2, 1,                     /*   its header: the audio stream (2) first, then the
-                                                                  *   MIDI one (1): a host that drops MIDI from the
-                                                                  *   list still finds the audio */
+    10, 0x24, 1, 0x00, 0x01, 31, 0, 2, 1, 2,                     /*   its header: the audio stream (1), then the MIDI one (2) */
     12, 0x24, 2, 1, 0x03, 0x06, 0, 2, 0x03, 0x00, 0, 0,          /*   input terminal 1: a line, 2 channels (L R) */
     9, 0x24, 3, 2, 0x01, 0x01, 0, 1, 0,                          /*   output terminal 2: the USB stream, from 1 */
-    9, 4, 1, 0, 2, 1, 3, 0, 0,                                   /* MIDI streaming, 2 endpoints */
+    9, 4, 1, 0, 0, 1, 2, 0, 0,                                   /* audio streaming, alternate 0: nothing */
+    9, 4, 1, 1, 1, 1, 2, 0, 0,                                   /*   alternate 1: the stream */
+    7, 0x24, 1, 2, 1, 0x01, 0x00,                                /*   from terminal 2, a frame's delay, PCM */
+    14, 0x24, 2, 1, 2, 2, 16, 2, 0x44, 0xAC, 0x00, 0x80, 0xBB, 0x00,   /* type I: 2 channels, 16 bits, 44100 or 48000 */
+    9, 5, 0x84, 0x05, UA_MAXF * 4u, 0, 1, 0, 0,                  /*   endpoint 4 IN, isochronous, asynchronous, 1 ms */
+    7, 0x25, 1, 0x01, 0, 0, 0,                                   /*   its rate can be set */
+    9, 4, 2, 0, 2, 1, 3, 0, 0,                                   /* MIDI streaming, 2 endpoints */
     7, 0x24, 1, 0x00, 0x01, 65, 0,                               /*   its header */
     6, 0x24, 2, 1, 1, 0,                                         /*   IN jack 1, embedded (from the host) */
     6, 0x24, 2, 2, 2, 0,                                         /*   IN jack 2, external */
@@ -91,13 +100,7 @@ static const uint8_t CONF[CONF_LEN] = {
     9, 5, 0x01, 2, PKT, 0, 0, 0, 0,                              /* endpoint 1 OUT, bulk */
     5, 0x25, 1, 1, 1,                                            /*   to jack 1 */
     9, 5, 0x81, 2, PKT, 0, 0, 0, 0,                              /* endpoint 1 IN, bulk */
-    5, 0x25, 1, 1, 3,                                            /*   from jack 3 */
-    9, 4, 2, 0, 0, 1, 2, 0, 0,                                   /* audio streaming, alternate 0: nothing */
-    9, 4, 2, 1, 1, 1, 2, 0, 0,                                   /*   alternate 1: the stream */
-    7, 0x24, 1, 2, 1, 0x01, 0x00,                                /*   from terminal 2, a frame's delay, PCM */
-    14, 0x24, 2, 1, 2, 2, 16, 2, 0x44, 0xAC, 0x00, 0x80, 0xBB, 0x00,   /* type I: 2 channels, 16 bits, 44100 or 48000 */
-    9, 5, 0x84, 0x05, UA_MAXF * 4u, 0, 1, 0, 0,                  /*   endpoint 4 IN, isochronous, asynchronous, 1 ms */
-    7, 0x25, 1, 0x01, 0, 0, 0 };                                 /*   its rate can be set */
+    5, 0x25, 1, 1, 3 };                                          /*   from jack 3 */
 _Static_assert(sizeof CONF == CONF_LEN, "the configuration's length");
 static const uint8_t LANG[4] = { 4, 3, 0x09, 0x04 };
 static const char NAME[] = "FM-1 SLOOP 3";
@@ -255,8 +258,8 @@ static void e0_service(void)
         ua_stream(0); ua.r48 = (uint8_t)(ua.force == 2);
         break;
     case 0x8008: e0_send(&conf, 1, asked); return;                           /* GET_CONFIGURATION */
-    case 0x810A: { static uint8_t a; a = ep0[4] == 2 ? ua.alt : 0; e0_send(&a, 1, asked); return; }   /* GET_INTERFACE */
-    case 0x010B: if (ep0[4] == 2) ua_stream(ep0[2] & 1u); break;               /* SET_INTERFACE: the audio's alternate */
+    case 0x810A: { static uint8_t a; a = ep0[4] == 1 ? ua.alt : 0; e0_send(&a, 1, asked); return; }   /* GET_INTERFACE */
+    case 0x010B: if (ep0[4] == 1) ua_stream(ep0[2] & 1u); break;               /* SET_INTERFACE: the audio's alternate */
     case 0x2201:                                                             /* SET_CUR, endpoint 4: its rate */
         if (ep0[4] != 0x84u || ep0[3] != 1u) goto stall;
         if (asked) { ua.e0_rx = 1; sie_wr(S_INDEX, 0); sie_wr(S_CSR0, C0_SERVED); return; }   /* (the 3 bytes follow) */
