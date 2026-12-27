@@ -18,6 +18,17 @@ run() {   # name scenario flash_in seed
   [ $r = 0 ] || { fail=1; grep -E "FAIL|ERROR|runtime error|TWIN: the|!! TWIN" $O/$1/log.txt | head -8; }
 }
 run boot boot -
+TWIN_C1BAD=0 run core2-check core2 -     # 3.4.5, issues #40, #57: a second core that reads wrong: found at the start...
+TWIN_C1BAD=300 run core2-misread core2 - # ... while it plays...
+TWIN_C1BAD=-300 run core2-fault core2 -  # ... or stopped by a fault: one core from there on, the sound goes on
+run core2-reboot reboot $O/core2-fault/flash.bin
+same core2-fault core2-reboot
+run crumb crumb -
+TWIN_HALF_US=4760 run saveload saveload - # 3.4.5: a save while a heavy sound plays: written, not left at SAVING until STOP
+run mix345 mix345 -                      # 3.4.5: an older project's levels brought to the new balance, once
+run issues345 issues345 -                # 3.4.5: the count-in's and the stopped arp's tempo, a chain's patterns whole, CLICK kept
+run issues345-reboot reboot $O/issues345/flash.bin
+same issues345 issues345-reboot
 TWIN_DRAW_US=1500 run boot-slow boot -     # each tile drawn costing the CPU 1.5 ms, as on the FM-1 (3.1.6: the start hung)
 TWIN_DRAW_US=1500 run vis-slow vis -
 run reboot reboot $O/boot/flash.bin

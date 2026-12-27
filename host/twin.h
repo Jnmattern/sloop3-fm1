@@ -17,6 +17,7 @@ void tw_charge(uint32_t ns);
 extern volatile uint32_t tw_erase_at;      /* (a scenario's erase, started at the main loop's top: tw_loop_top) */
 extern volatile int tw_erase_r;
 void tw_loop_top(void);
+extern int tw_c1_stops;                 /* (3.4.5) the second core held: how many times */
 extern int tw_quiet_half;                   /* (the next half given silence: nothing rendered, no cost) */
 const char *tw_job_name(void);              /* (the main loop's job now: fw/main.c TWP) */
 void tw_flash_init(void);

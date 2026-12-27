@@ -1329,7 +1329,7 @@ static void sc_punch(void)
 static void sc_crumb(void)
 {
     boot_wait();
-    crumb.magic = CRUMB_MAGIC; crumb.fx = PK_ECHO + 1; crumb.blocks = 689u * 200u; crumb.load = 97u; crumb.voices = 24u; crumb_at(W_MIX);
+    crumb.magic = CRUMB_MAGIC; crumb.fx = PK_ECHO + 1; crumb.blocks = 689u * 200u; crumb.load = 97u; crumb.voices = 24u; crumb.cores = 1u; c1bar.magic = 0; crumb_at(W_MIX);
     crumb_report(); printf("[%8.3f]    crumb: \"%s\"\n", tw_s(), crash_msg);
     EXPECT(!strcmp(crash_msg, "RESTART IN MIX/FX · ECHO · 3 MIN · CPU 97% · 24 V · R01"), "the report reads \"%s\"", crash_msg);
     /* (3.4.4) the longest: still whole */
@@ -1338,11 +1338,121 @@ static void sc_crumb(void)
       EXPECT(n < (int)sizeof crash_msg - 1 && strstr(crash_msg, " · R01"), "the longest report cut: \"%s\"", crash_msg); }
     /* (3.4.4) HOME > SYSTEM shows it, until a power-off */
     { int was = sticky; splash_on = 0; sticky = PG_TRACKS; wait_ms(100); for (int i = 0; i < 3; i++) { tap(B_GLO); wait_ms(200); } EXPECT(sticky == PG_SYS, "GLO three times: page %d, not SYSTEM", sticky); sticky = PG_SYS; wait_ms(300); EXPECT(W.info == crash_msg, "SYSTEM does not show the last stop (page %d info %s toast %s)", W.page, W.info ? W.info : "-", W.toast ? W.toast : "-"); wait_ms(400); shot("system-crash"); sticky = was; wait_ms(100); }
+    /* (3.4.5) with both cores at work: one from then on; and where the processor stopped */
+    EXPECT(c1bar.magic != C1BAR_MAGIC, "the second core barred by a restart on one core");
+    crumb.cores = 2u; crumb_report(); EXPECT(c1bar.magic != C1BAR_MAGIC, "switched off and on fast: taken for a restart");
+    setenv("TWIN_RST", "0x40", 1); crumb.magic = CRUMB_MAGIC;
+    crumb.cores = 2u; crumb.fx = PK_ECHO + 1; crumb.load = 97u; crumb.voices = 24u; fault_last = (fault_rec){ FAULT_MAGIC, 0, 0x01C3A2B4u, 0 }; crumb_report();
+    printf("[%8.3f]    crumb: \"%s\"\n", tw_s(), crash_msg);
+    EXPECT(strstr(crash_msg, " · R40 · 2C · 01C3A2B4") && strlen(crash_msg) < sizeof crash_msg - 1, "the report reads \"%s\"", crash_msg);
+    EXPECT(c1bar.magic == C1BAR_MAGIC && c1bar.why == C1_RESTART, "a restart with both cores did not bar the second");
+    { int was = sticky; splash_on = 0; sticky = PG_SYS; wait_ms(500); shot("system-crash2"); sticky = was; wait_ms(100); }
+    c1bar.magic = 0; crumb.cores = 1u; setenv("TWIN_RST", "1", 1);
     crumb.load = 1000u; crumb.voices = 100u;
     crumb.magic ^= 1u; crumb_report();
     EXPECT(crash_msg[0] == 0, "a crumb without its magic was reported: \"%s\"", crash_msg);
     crumb.magic = CRUMB_MAGIC; crumb.fx = 0; crumb.blocks = 689u * 9u; crumb_at(W_SCREEN); crumb_report();
     EXPECT(!strcmp(crash_msg, "RESTART IN SCREEN · 9 S · R01"), "the report reads \"%s\"", crash_msg);
+}
+/* 3.4.5: the count-in and the stopped clock at the tempo (#41 #47 #62), CLICK kept (#55), a chain's patterns whole
+ * (#58), a long message whole (#49) */
+static void sc_issues345(void)
+{
+    boot_wait(); splash_on = 0;
+    static const float BP[4] = { 60.0f, 120.0f, 150.0f, 200.0f };
+    for (int i = 0; i < 4; i++) {
+        seq_set_bpm(&Q, BP[i]); rec_count = 1; recording_armed = 1; armed_page = sticky; cin_trk = trk;
+        uint64_t t0 = tw_ns; uint32_t r0 = roll_clock;
+        tap(B_PLAY); while (!Q.playing && tw_ns - t0 < 9000000000ull) wait_ms(2);
+        double got = (double)(tw_ns - t0) * 1e-9, want = 240.0 / BP[i];
+        double ticks = (double)(roll_clock - r0) / got, tw = BP[i] * 4.0 * SEQ_TPS / 60.0;
+        printf("[%8.3f]    issues: at %.0f BPM the count-in %.3f s (%.3f), the stopped clock %.0f ticks a second (%.0f)\n", tw_s(), BP[i], got, want, ticks, tw);
+        EXPECT(fabs(got - want) < 0.05, "the count-in at %.0f BPM lasts %.3f s, not %.3f", BP[i], got, want);
+        EXPECT(fabs(ticks - tw) < tw * 0.03, "the stopped clock at %.0f BPM: %.0f ticks a second, not %.0f", BP[i], ticks, tw);
+        tap(B_PLAY); wait_ms(100); recording_armed = 0;
+    }
+    /* a chain 1 2 2: track 3's patterns of 4 and 2 bars, track 1's of one bar and empty */
+    new_project(0); seq_set_bpm(&Q, 240.0f); wait_ms(100);
+    for (int p = 0; p < 2; p++) { seq_queue(&Q, -1, p); wait_ms(50); trk = 2; seq_set_len(&Q, 2, p ? 32 : 64); seq_step_toggle(&Q, 2, 0, 60 + p, 100); commit_trk(2); ps_take(&PS, 2, p, &S.trk[2].patch, base[2], preset_of[2]); }
+    seq_queue(&Q, -1, 0); wait_ms(100); scope_one = 0;
+    chain[0] = 0; chain[1] = 1; chain[2] = 1; chain_n = 3; chain_pos = 0; chain_on = 1; Q.switch_now = 0;
+    tap(B_PLAY); wait_ms(20);
+    static const int WANT[5] = { 4, 4, 4, 4, 4 }; int bad = 0; uint32_t last = 0; int cur = 0;
+    for (int i = 0; i < 5; i++) {
+        uint64_t t0 = tw_ns; while (Q.t[2].cur == cur && tw_ns - t0 < 9000000000ull) wait_ms(2);
+        uint32_t bars = (Q.tick + 40u - last) / SEQ_BAR; if (bars != (uint32_t)WANT[i]) bad++;
+        printf("[%8.3f]    issues: pattern %d played %u bars\n", tw_s(), cur + 1, bars);
+        last += bars * SEQ_BAR; cur = Q.t[2].cur;
+    }
+    EXPECT(!bad, "the chain 1 2 2 (4, 2 and 2 bars): %d changes at the wrong bar", bad);
+    tap(B_PLAY); wait_ms(200);
+    /* (#33) a step of one note, another one played since: SEQ + its key clears it; its key again writes the last note */
+    new_project(0); wait_ms(200); select_track(0); wait_ms(100);
+    seq_step_toggle(&Q, 0, 4, 40, 100); seq_step_toggle(&Q, 0, 4, 47, 100); tapkey(12); wait_ms(100);
+    press(B_SEQ); tapkey(white_key[4]);
+    EXPECT(!seq_step_has(&Q, 0, 4, -1), "SEQ + the step's key: not cleared");
+    tapkey(white_key[4]); EXPECT(seq_step_has(&Q, 0, 4, last_chord[0][0]), "SEQ + the empty step's key: nothing written");
+    release(B_SEQ); wait_ms(200);
+    /* the kit AMAPIANO's place, whole, on the oscilloscope */
+    { int k = 0; while (k < gb_npresets && strcmp(gb_presets[k].name, "AMAPIANO")) k++;
+      trk = 3; sticky = PG_TRACKS; vis_on = 1; wait_ms(300); say("KITS · AMAPIANO · 26/37"); wait_ms(300); shot("vis-kit"); vis_on = 0; (void)k; }
+    click_mode = 1; wait_ms(23000);
+    EXPECT(proj_used, "not saved");
+}
+/* 3.4.5: a project of 3.4.4 (no MIX_345 mark): a synth TRIMmed up by 31 dB and drums turned down to 15, to hear the
+ * basses: brought back; saved and opened again: not a second time */
+static void sc_mix345(void)
+{
+    boot_wait(); splash_on = 0;
+    gb_patch q; memset(&q, 0, sizeof q); gb_patch_set(&q, SP_TRIM, 62);
+    base[0][SP_TRIM] = S.trk[0].patch.p[SP_TRIM] = q.p[SP_TRIM]; gb_patch_set(&q, SP_TRIM, 10); base[1][SP_TRIM] = S.trk[1].patch.p[SP_TRIM] = q.p[SP_TRIM];
+    S.trk[0].patch.gain = 0.123f; sm_jump(&S.trk[3].level, 0.15f); sm_jump(&S.trk[1].level, 0.4f); sm_jump(&S.trk[2].level, 0.8f); ps_all();
+    static uint8_t buf[STORE_PMAX]; project_extra x; proj_extra(&x);
+    EXPECT(x.home[78] == MIX_345, "a new project without its mark"); x.home[78] = 0xFF;
+    int n = project_save(&Q, &S, &x, buf, sizeof buf); EXPECT(n > 0, "not written");
+    for (int pass = 0; pass < 2; pass++) {
+        project_extra y; memset(&y, 0, sizeof y); y.ps = &PS; y.keep = keep;
+        EXPECT(project_load(&Q, &S, &y, buf, (uint32_t)n) == 0, "not read"); load_after(&y); wait_ms(100);
+        int t0 = gb_pv(base[0], SP_TRIM), t1 = gb_pv(base[1], SP_TRIM);
+        printf("[%8.3f]    mix: pass %d: TRIM %d and %d (1/2 dB), drums %.2f, synth %.2f, the preset's gain %.3f\n", tw_s(), pass, t0, t1, S.trk[3].level.tgt, S.trk[2].level.tgt, S.trk[0].patch.gain);
+        EXPECT(t0 == 26 && t1 == 10 && fabsf(S.trk[3].level.tgt - 0.45f) < 0.01f && fabsf(S.trk[2].level.tgt - 0.45f) < 0.01f && fabsf(S.trk[1].level.tgt - 0.225f) < 0.01f, "levels wrong");
+        EXPECT(fabsf(S.trk[0].patch.gain - preset_gain(preset_of[0])) < 0.002f && abs((int)PS.s[0][1].gain - (int)(preset_gain(preset_of[0]) * 1000.0f + 0.5f)) < 2, "the sound's own level not taken again");
+        proj_extra(&x); n = project_save(&Q, &S, &x, buf, sizeof buf);
+    }
+    sm_jump(&S.trk[1].level, 0.4f); sm_jump(&S.trk[2].level, 0.8f); sm_jump(&S.trk[3].level, 0.9f);   /* (all turned up, the drums the most: left as they are) */
+    mix_345(); EXPECT(fabsf(S.trk[1].level.tgt - 0.4f) < 0.01f && fabsf(S.trk[2].level.tgt - 0.8f) < 0.01f && fabsf(S.trk[3].level.tgt - 0.9f) < 0.01f, "levels moved for nothing");
+}
+/* 3.4.5: a save while a sound takes 82 % of the time (TWIN_HALF_US=4760): written within a few seconds, not at STOP */
+static void sc_saveload(void)
+{
+    boot_wait(); splash_on = 0; tap(B_PLAY); wait_ms(3000);
+    for (int i = 0; i < 3; i++) {
+        seq_step_toggle(&Q, 0, 3 + i, 40, 100); wait_ms(50); uint64_t t0 = tw_ns; uint32_t m = msg_mark();
+        save_project(1); wait_ms(60); tw_underruns = 0;   /* (the scenario's own call; then the pages) */
+        int ok = wait_msg(m, "SAVED", 12000);
+        printf("[%8.3f]    saveload: save %d %s after %.2f s, %u halves late\n", tw_s(), i + 1, ok ? "written" : "NOT written", (double)(tw_ns - t0) * 1e-9, (unsigned)tw_underruns);
+        EXPECT(ok && Q.playing, "not saved while it plays");
+        EXPECT(tw_underruns == 0, "%u halves late", (unsigned)tw_underruns);
+        wait_ms(1500);
+    }
+    tap(B_PLAY);
+}
+/* 3.4.5, issues #40, #57: a second core that reads wrong or stops in a fault (TWIN_C1BAD): the sound goes on with one
+ * core, it is said, the setting is off and saved, and it is not used again */
+static void sc_core2(void)
+{
+    long bad = atol(getenv("TWIN_C1BAD"));
+    boot_wait(); splash_on = 0; tap(B_PLAY); wait_ms(1500);
+    if (bad == 0) EXPECT(c1bar.magic == C1BAR_MAGIC && !strcmp(splash_say, "2ND CORE OFF: READS WRONG"), "the check did not bar it (says \"%s\")", splash_say ? splash_say : "-");
+    for (int i = 0; i < 40; i++) { keydown(i % 27); wait_ms(60); keyup(i % 27); wait_ms(20); }
+    wait_ms(1500);
+    float pk = 0; for (int i = 0; i < 60; i++) { for (int n = 0; n < GB_BLOCK; n++) pk = fmaxf(pk, fabsf(snd_last_l[n])); wait_ms(7); }
+    printf("[%8.3f]    core2: bad %ld, held %d times, the sound %.3f, \"%s\"\n", tw_s(), bad, tw_c1_stops, pk, crash_msg);
+    EXPECT(!two && tw_c1_stops == 1 && c1bar.magic == C1BAR_MAGIC, "still in use (two %d, held %d)", two, tw_c1_stops);
+    EXPECT(!hs[HS_CORE2], "2ND CORE is still ON");
+    EXPECT(pk > 0.01f, "no sound left (%.4f)", pk);
+    if (bad < 0) EXPECT(!strcmp(crash_msg, "2ND CORE STOPPED · AT 01C3A2B4"), "it reads \"%s\"", crash_msg);
+    tap(B_PLAY); wait_ms(24000);                           /* (the autosave: the setting kept) */
 }
 /* 3.3.2: a value gone wrong in the effects (what a float trap would have turned into a restart): one block silent,
  * the effects cleared, the sound back */
@@ -3006,7 +3116,7 @@ static const struct { const char *name; void (*fn)(void); } SC[] = {
     { "freetake", sc_freetake }, { "drums285", sc_drums285 }, { "savestutter", sc_savestutter }, { "savepat", sc_savepat }, { "oversave", sc_oversave }, { "recsave", sc_recsave }, { "sections", sc_sections },
     { "boot", sc_boot }, { "reboot", sc_reboot }, { "sounds", sc_sounds }, { "ukit", sc_ukit }, { "pages", sc_pages }, { "record", sc_record },
     { "powercut", sc_powercut }, { "aftercut", sc_after_cut }, { "sample", sc_sample }, { "editor", sc_editor },
-    { "monkey", sc_monkey }, { "import", sc_import }, { "midi", sc_midi }, { "rescue", sc_rescue }, { "calib", sc_calib }, { "settings", sc_settings }, { "play", sc_play }, { "levels", sc_levels }, { "mixui", sc_mixui }, { "fx", sc_fx }, { "editor2", sc_editor2 }, { "serve", sc_serve }, { "vis", sc_vis }, { "banksave", sc_banksave }, { "punch", sc_punch }, { "film", sc_film }, { "inst", sc_inst }, { "lowend", sc_lowend }, { "tour", sc_tour }, { "saveproj", sc_saveproj }, { "selwalk", sc_selwalk }, { "punchsnd", sc_punchsnd }, { "midiimp", sc_midiimp }, { "arpall", sc_arpall }, { "chordrec", sc_chordrec }, { "songeng", sc_songeng }, { "midi2", sc_midi2 }, { "savecrackle", sc_savecrackle }, { "pagecost", sc_pagecost }, { "punchbig", sc_punchbig }, { "film2", sc_film2 }, { "bigproj", sc_bigproj }, { "bigcut", sc_bigcut }, { "punch2", sc_punch2 }, { "crumb", sc_crumb }, { "nan", sc_nan } };
+    { "monkey", sc_monkey }, { "import", sc_import }, { "midi", sc_midi }, { "rescue", sc_rescue }, { "calib", sc_calib }, { "settings", sc_settings }, { "play", sc_play }, { "levels", sc_levels }, { "mixui", sc_mixui }, { "fx", sc_fx }, { "editor2", sc_editor2 }, { "serve", sc_serve }, { "vis", sc_vis }, { "banksave", sc_banksave }, { "punch", sc_punch }, { "film", sc_film }, { "inst", sc_inst }, { "lowend", sc_lowend }, { "tour", sc_tour }, { "saveproj", sc_saveproj }, { "selwalk", sc_selwalk }, { "punchsnd", sc_punchsnd }, { "midiimp", sc_midiimp }, { "arpall", sc_arpall }, { "chordrec", sc_chordrec }, { "songeng", sc_songeng }, { "midi2", sc_midi2 }, { "savecrackle", sc_savecrackle }, { "pagecost", sc_pagecost }, { "punchbig", sc_punchbig }, { "film2", sc_film2 }, { "bigproj", sc_bigproj }, { "bigcut", sc_bigcut }, { "punch2", sc_punch2 }, { "crumb", sc_crumb }, { "core2", sc_core2 }, { "issues345", sc_issues345 }, { "mix345", sc_mix345 }, { "saveload", sc_saveload }, { "nan", sc_nan } };
 static void (*tw_sc)(void);
 static void *tw_script(void *arg)
 {

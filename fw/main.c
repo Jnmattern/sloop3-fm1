@@ -74,7 +74,7 @@
 #include "../hal/fm1/uart.h"
 #include "../hal/fm1/irq.h"
 
-#define VERSION "3.4.4"
+#define VERSION "3.4.5"
 /* COLD: a function of the interface, run from the flash window (fw/ram.ld .xtext); never called while the window is
  * off (a save's flash work: fw/main.c's loop runs only the sound, the panel and the flash then) */
 #ifdef HOST
@@ -159,10 +159,17 @@ static const char *boot_msg;                 /* (what the first message says, if
  * not, and its garbage fails the magic). The next start says it: "RESTART IN MIX/FX · ECHO · 3 MIN", the place
  * in the loop, the punch-in running, how long it had played. A few stores a pass: nothing to hear */
 enum { W_NONE, W_MIDI, W_SEQ, W_VOICES, W_MIX, W_USB, W_SAVE, W_FLASH, W_SCREEN, W_N };
+#define MIX_345 1u                                          /* (3.4.5: project_extra.home[78]: made with its balance, mix_345) */
 #define CRUMB_MAGIC 0x43524D42u                                  /* "CRMB" */
 /* (3.4.4) and the sound's load and voices at the last half, to tell a heavy moment's stop (load near 100 %) from
  * another (Sam: "a restart with PUNCH on a big track") */
-static volatile struct { uint32_t magic, where, fx, blocks, load, voices; } crumb __attribute__((section(".noinit")));
+static volatile struct { uint32_t magic, where, fx, blocks, load, voices, cores; } crumb __attribute__((section(".noinit")));
+/* (3.4.5, issues #40, #57) the second core of some FM-1s reads the RAM wrong now and then: given up at the first sign
+ * (cpu1_wait, cpu1_check, a fault of its own), and after a restart that came while it was in use. Barred until the
+ * power is off (.noinit), and its setting (HOME > SYSTEM, 2ND CORE) turned off: saved with the project */
+static volatile struct { uint32_t magic, why; } c1bar __attribute__((section(".noinit")));
+#define C1BAR_MAGIC 0x43314252u                                  /* "C1BR" */
+enum { C1_OK, C1_FAILED, C1_RESTART };
 #define crumb_at(w) (crumb.where = (w))
 static char crash_msg[96] __attribute__((section(".lowbss")));   /* (.lowbss: not cleared; crumb_report sets it) */
 static uint32_t proj_used, saved_crc, saved_len;   /* proj_used: 1 when a saved copy of the project is in the flash (3.3.5: one project) */
@@ -562,7 +569,7 @@ COLD static int apply_ukit(int t, int kit);
 static int us_place;                                   /* USER SOUNDS: the place KNOB 1 is on */                              /* the calibration under way: its step (-1: none) */
 COLD static void home_apply(void);
 static int two;
-static uint32_t c1_fail;
+static uint32_t c1_fail; static uint8_t c1_held;          /* (c1_held: 2ND CORE OFF, by the setting) */
 /* the clock in (SYNC EXT): while its pulses come, they move the sequencer; without them (0.5 s), our own tempo.
  * blk_t: the block's time, the half's start and its place in it (the blocks of a half are made in a burst) */
 static midi_clock MK;
@@ -590,13 +597,21 @@ static void clock_out_block(void)
         if (co_acc >= 1.0f) co_acc = 0.0f;
     }
 }
+/* (3.4.5, issues #41, #47, #62) the ticks of a block at the tempo for the clocks that run while the sequencer is stopped
+ * (the count-in, the arpeggiator, the rolls), the fraction kept in *fr as the sequencer does. They were rounded to a
+ * whole tick a block: about one, so 108 BPM whatever the tempo between 54 and 161. Found by therocket290 (#47) */
+__attribute__((noinline)) static uint32_t free_ticks(uint32_t *fr)
+{
+    uint32_t x = *fr + (uint32_t)(Q.bpm * 4.0f * (float)SEQ_TPS / 60.0f / rate_hz * (float)GB_BLOCK * 65536.0f + 0.5f);
+    *fr = x & 0xFFFFu; return x >> 16;
+}
 static void record_now(int t);
 __attribute__((noinline)) static void render_block(int32_t *out)
 {
     crumb.fx = (uint32_t)(S.pk.fx + 1); crumb.blocks = gb_blocks; crumb_at(W_SEQ);
     gb_flash_ok = (uint8_t)flash_xip_on();               /* (a save has the window off: the sample bank is not read) */
     if (countin) {                                       /* the count-in: a bar of clicks at the tempo, then REC */
-        cin_ticks += (uint32_t)(Q.bpm * 4.0f * (float)SEQ_TPS / 60.0f / rate_hz * (float)GB_BLOCK + 0.5f);
+        static uint32_t fr; cin_ticks = cin_ticks ? cin_ticks + free_ticks(&fr) : (fr = 0, 1u);
         if (cin_ticks >= SEQ_BAR) { countin = 0; record_now(cin_trk); }
     }
     ps_follow();                                         /* (3.4.2, #24: a song's start, PLAY: the sound before the notes) */
@@ -624,7 +639,7 @@ __attribute__((noinline)) static void render_block(int32_t *out)
     crumb_at(W_VOICES);
     if (two && hs[HS_CORE2] && cpu1_run(job_voices, 0)) {
         snd_render_voices(&S, &busA, 0, 2);
-        if (cpu1_wait(4000u) != 0) { cpu1_stop(); two = 0; c1_fail++; snd_render_voices(&S, &busB, 1, 2); }
+        if (cpu1_wait(4000u) != 0) { cpu1_stop(); two = 0; c1_fail++; c1bar.why = C1_FAILED; c1bar.magic = C1BAR_MAGIC; snd_render_voices(&S, &busB, 1, 2); }
         crumb_at(W_MIX); snd_mix(&S, &busA, &busB, out);
     } else {
         snd_render_voices(&S, &busA, 0, 1);
@@ -662,7 +677,7 @@ static uint8_t dm_mode;                                    /* (3.3.8) EDIT's whi
 COLD static void new_project(int with_loop)
 {
     quiet_begin();
-    dm_live = 0;                                           /* (the live mutes: a performance's, not the project's) */
+    dm_live = 0; chain_on = 0;                             /* (the live mutes, a chain: a performance's, not the project's) */
     seq_init(&Q, rate_hz, 92.0f, &HIST);
     Q.note_on = sq_on; Q.note_off = sq_off; Q.locks = sq_locks; Q.switched = sq_switched;
     for (int t = 0; t < NTRK; t++) Q.t[t].quant = 100;   /* (3.3.7) a take on the steps, as SLOOP 2.8 recorded (QUANT OFF: as played) */
@@ -967,7 +982,7 @@ static void stack_mark(void)                         /* (from main's frame: ever
 
 static uint8_t key_nn[27];                  /* (each key's notes sounding: the panel's part, below) */
 /* ---------------------------------------------------------------- the screen: the view */
-static uint32_t load_avg, load_peak, load_max, late;   /* load_max: the worst since power-on */
+static uint32_t load_avg, load_peak, load_max;   /* load_max: the worst since power-on */
 COLD static void knob(ui_view *v, int i, const char *label, const char *val, int bar, int hot)
 {
     ui_knob *k = &v->knob[i];
@@ -1181,6 +1196,10 @@ COLD static void home_knob(int sec, int kn, int d)
     if (i < 0) return;
     int v = hs[i] + d; hs[i] = (uint8_t)(v < 0 ? 0 : v > HS_MAX[i] ? HS_MAX[i] : v);
     home_apply();
+    if (i == HS_CORE2) {   /* (3.4.5: it starts with the power only; asked for again, it has another chance then) */
+        if (!hs[i]) { if (two) { cpu1_stop(); two = 0; c1_held = 1; } say("ONE CORE"); }
+        else { c1bar.magic = 0; if (!two) say_imp("2ND CORE: AT NEXT POWER-ON"); }
+    }
     if (i == HS_LOWCUT) say(hs[i] ? "LOWCUT: OUT -12 DB AT 55 HZ, USB WHOLE" : "LOWCUT OFF: ALL THE LOWS");
     if (i == HS_RATE) say(hs[i] ? "USB AUDIO: THIS RATE ONLY" : "USB AUDIO: THE COMPUTER'S RATE");
 }
@@ -1415,7 +1434,7 @@ COLD static void fill_view(ui_view *v)
                     knob(v, 1, "LEVEL", vel < 50 ? "GHOST" : vel < 85 ? "SOFT" : vel < 115 ? "NORM" : "HARD", vel * 100 / 127, 0);
                     p = put_s(b, "X"); p = put_u(p, (uint32_t)r); *p = 0; knob(v, 2, "RATCH", b, (r - 1) * 33, 0);
                 }
-                int n64 = nud * 64 / SEQ_TPS; *put_i(b, n64) = 0; knob(v, 3, "NUDGE", b, 50 + n64 * 50 / 32, 0);
+                int n64 = seq_nudge64(nud); *put_i(b, n64) = 0; knob(v, 3, "NUDGE", b, 50 + n64 * 50 / 32, 0);
             } else {
             note_name(b, trk, note); knob(v, 0, is_drum(trk) ? "SOUND" : "NOTE", b, note * 100 / 127, 0);
             int fl = seq_step_flags(&Q, trk, hold_step);
@@ -1424,7 +1443,7 @@ COLD static void fill_view(ui_view *v)
             else knob_n(v, 1, "VEL", vel, vel * 100 / 127);
             if (fl & SEQ_SLIDE) knob(v, 2, "RATCH", "SLIDE", 0, 1);
             else { p = put_s(b, "X"); p = put_u(p, (uint32_t)r); *p = 0; knob(v, 2, "RATCH", b, (r - 1) * 33, 0); }
-            int n64 = nud * 64 / SEQ_TPS; *put_i(b, n64) = 0; knob(v, 3, "NUDGE", b, 50 + n64 * 50 / 32, 0);
+            int n64 = seq_nudge64(nud); *put_i(b, n64) = 0; knob(v, 3, "NUDGE", b, 50 + n64 * 50 / 32, 0);
             }
         } else if (layer == BTN_SEQ && !(L & (1u << BTN_SEQ)) && is_drum(trk)) {   /* DRUMS: the kit's grid */
             v->page = UI_DRUMS; v->drum_sel = (uint8_t)(last_note & 15);
@@ -1447,7 +1466,7 @@ COLD static void fill_view(ui_view *v)
                 knob(v, 0, "LINE", DG_ROW[dg_row], dg_row * 20, 0);
                 if (!has) knob(v, 1, DG_ROW[dg_row], "--", -1, 0);
                 else if (dg_row == 0) { p = put_s(b, "X"); p = put_u(p, (uint32_t)rr); *p = 0; knob(v, 1, "RATCHET", b, (rr - 1) * 33, 0); }
-                else if (dg_row == 1) { int nd = 0; seq_step_get(&Q, trk, dg_cur, 0, 0, &nd); int n64 = nd * 64 / SEQ_TPS; *put_i(b, n64) = 0; knob(v, 1, "NUDGE", b, 50 + n64 * 50 / 32, 0); }
+                else if (dg_row == 1) { int nd = 0; seq_step_get(&Q, trk, dg_cur, 0, 0, &nd); int n64 = seq_nudge64(nd); *put_i(b, n64) = 0; knob(v, 1, "NUDGE", b, 50 + n64 * 50 / 32, 0); }
                 else if (dg_row == 2) { int c = 0; seq_step_info(&Q, trk, dg_cur, &c, 0); knob(v, 1, "FILL", c == SEQ_FILL ? "FILL" : c == SEQ_NOFILL ? "NO FILL" : "NORMAL", c == SEQ_FILL ? 50 : c == SEQ_NOFILL ? 100 : 0, 0); }
                 else if (dg_row == 3) { *put_u(b, (uint32_t)dg_cur + 1u) = 0; knob(v, 1, "STEP", b, dg_cur * 100 / (steps > 1 ? steps - 1 : 1), 0); }
                 else knob(v, 1, DG_ROW[dg_row], "OCT+", -1, 1);
@@ -1627,7 +1646,7 @@ COLD static void fill_view(ui_view *v)
                 knob(v, 0, "LINE", NE_ROW[ne_row], ne_row * 20, 0);
                 if (sel < 0) knob(v, 1, NE_ROW[ne_row], "--", -1, 0);
                 else if (ne_row == 0) { int sl = seq_step_flags(&Q, trk, ne_step) & SEQ_SLIDE; knob(v, 1, "SLIDE", sl ? "ON" : "OFF", sl ? 100 : 0, 0); }
-                else if (ne_row == 1) { int nd = 0; seq_step_get(&Q, trk, ne_step, 0, 0, &nd); int n64 = nd * 64 / SEQ_TPS; *put_i(b, n64) = 0; knob(v, 1, "NUDGE", b, 50 + n64 * 50 / 32, 0); }
+                else if (ne_row == 1) { int nd = 0; seq_step_get(&Q, trk, ne_step, 0, 0, &nd); int n64 = seq_nudge64(nd); *put_i(b, n64) = 0; knob(v, 1, "NUDGE", b, 50 + n64 * 50 / 32, 0); }
                 else if (ne_row == 2) { int c = 0; seq_step_info(&Q, trk, ne_step, &c, 0); knob(v, 1, "FILL", c == SEQ_FILL ? "FILL" : c == SEQ_NOFILL ? "NO FILL" : "NORMAL", c == SEQ_FILL ? 50 : c == SEQ_NOFILL ? 100 : 0, 0); }
                 else if (ne_row == 3) { *put_u(b, (uint32_t)ne_step + 1u) = 0; knob(v, 1, "STEP", b, ne_step * 100 / (pp->steps > 1 ? pp->steps - 1 : 1), 0); }
                 else knob(v, 1, NE_ROW[ne_row], "OCT+", -1, 1);
@@ -1956,6 +1975,8 @@ COLD static void proj_extra(project_extra *xp)
     for (int i = 0; i < 7; i++) x.tex[i] = S.tx[i];
     for (int i = 0; i < 4; i++) x.fxv[i] = fxv[i];
     x.tex[7] = 0;
+    x.home[78] = MIX_345;
+    x.home[77] = (uint8_t)click_mode;                     /* (3.4.5, issue #55: CLICK kept) */
     x.home[40] = m_rmch; x.home[41] = m_fxch; x.home[42] = m_bend; x.home[75] = scr_color; x.home[76] = (uint8_t)(0x80u | vis_style);   /* (3.3.6: bit 7, one of the six) */
     for (int i = 0; i < ML_N; i++) { x.home[43 + 2 * i] = (uint8_t)(ml_tab[i] & 0xFF); x.home[44 + 2 * i] = (uint8_t)(ml_tab[i] >> 8); }
     if (cal_ok) { x.home[10] = 1; for (int i = 0; i < 14; i++) x.home[11 + i] = cal_btn[i]; for (int i = 0; i < 7; i++) { x.home[25 + i] = cal_enc[i]; x.home[32 + i] = (uint8_t)(cal_dir[i] > 0); } }
@@ -2010,6 +2031,7 @@ COLD static void home_from(const uint8_t *h)
     if (h[40] <= 16) m_rmch = h[40];
     if (h[41] <= 16) m_fxch = h[41];
     if (h[42] >= 1 && h[42] <= 12) m_bend = h[42];
+    if (h[77] <= 2) click_mode = h[77];
     if (h[75] <= UI_NTHEMES) { scr_color = h[75]; color_apply(); }
     if (h[76] & 0x80u) { if ((h[76] & 0x7Fu) < VIS_N) vis_style = (uint8_t)(h[76] & 0x7Fu); } else if (h[76] < 12) vis_style = vis_from12[h[76]];   /* (3.3.6: the six; a style of the twelve, its place now) */
     for (int i = 0; i < ML_N; i++) { uint16_t e = (uint16_t)(h[43 + 2 * i] | h[44 + 2 * i] << 8); ml_tab[i] = e == 0xFFFF || (e >> 10) > ML_CHO || ((e >> 7) & 7) >= NTRK ? 0 : e; }
@@ -2029,7 +2051,7 @@ COLD static void load_after(project_extra *xp);
 COLD static void load_project(int w)
 {
     (void)w;
-    dm_live = 0;
+    dm_live = 0; chain_on = 0; Q.switch_now = 0;
     if (sbuf_held()) { say_bad("EDITOR BUSY"); return; }
     quiet_begin();
     uint32_t n = 0, crc = 0;
@@ -2046,6 +2068,39 @@ COLD static void load_project(int w)
     }
     midi_kept = 1;
     quiet_end();
+}
+/* a sound's level: the preset's, or your sound's (k: preset_of's) */
+COLD static float gain_of(int k)
+{
+    if (k == -1) return 1.0f;
+    if (k < 0) k = -k - 2;
+    if (k >= UK_BASE) return 1.0f;
+    if (k >= FB_BASE) return FB_GAIN;
+    if (k >= US_BASE) { us_sound u; return us_bank() && us_get(sbuf, k - US_BASE, &u) && u.gain ? (float)u.gain * 0.001f : 1.0f; }
+    return preset_gain(k);
+}
+/* (3.4.5) a project made before it: the synths were 18 dB lower. What was done by hand to be heard over the drums is
+ * taken back: a TRIM of 12 dB or more comes down by 18 (never under 0), a drum track turned down comes back up, to its
+ * default at most, and the synths' LEVELs come down together until none is over the drums' (or over the default) */
+COLD static float trim_345(float x)                       /* (a sound's value, 0..1: gb_pv, gb_patch_set) */
+{
+    gb_patch q; q.engine = 0; q.p[SP_TRIM] = x;
+    int v = gb_pv(q.p, SP_TRIM);
+    if (v >= 24) gb_patch_set(&q, SP_TRIM, v > 36 ? v - 36 : 0);
+    return q.p[SP_TRIM];
+}
+COLD static void mix_345(void)
+{
+    float top = 0.45f, d = 0.45f;
+    for (int t = 0; t < NTRK; t++) { float l = S.trk[t].level.tgt; if (is_drum(t)) d = gb_maxf(d, l); else top = gb_maxf(top, l); }
+    d = d < top ? d / top : 1.0f;
+    for (int t = 0; t < NTRK; t++) {
+        float l = S.trk[t].level.tgt;
+        if (is_drum(t)) { if (l < 0.45f) sm_set(&S.trk[t].level, gb_minf(l * 4.0f, 0.45f)); continue; }
+        sm_set(&S.trk[t].level, l * d);
+        base[t][SP_TRIM] = S.trk[t].patch.p[SP_TRIM] = trim_345(base[t][SP_TRIM]);
+        for (int i = 0; i < SEQ_NPAT; i++) { uint8_t *q = &PS.s[t][i].p[SP_TRIM]; *q = (uint8_t)(trim_345((float)*q * (1.0f / 255.0f)) * 255.0f + 0.5f); }
+    }
 }
 /* what a project file loaded brings beside the sequencer and the sound */
 COLD static void load_after(project_extra *xp)
@@ -2079,12 +2134,7 @@ COLD static void load_after(project_extra *xp)
         for (int t = 0; t < NTRK; t++) {                     /* (bit 7: edited since) */
             int k = x.preset16[t] & 0x7FFF;
             preset_of[t] = x.preset16[t] != 0xFFFF && preset_valid(k, S.trk[t].patch.engine) ? (x.preset16[t] & 0x8000 ? -k - 2 : k) : -1;
-            float g = 1.0f;                                 /* (its level: the preset's, or your sound's) */
-            if (preset_of[t] != -1 && k >= UK_BASE) g = 1.0f;
-            else if (preset_of[t] != -1 && k >= FB_BASE) g = FB_GAIN;
-            else if (preset_of[t] != -1 && k >= US_BASE) { us_sound u; if (us_bank() && us_get(sbuf, k - US_BASE, &u) && u.gain) g = (float)u.gain * 0.001f; }
-            else if (preset_of[t] != -1) g = preset_gain(k);
-            S.trk[t].patch.gain = g;
+            S.trk[t].patch.gain = gain_of(preset_of[t]);
         }
         for (int t = 0; t < NTRK; t++) {                     /* each pattern's sound: its own, else the current one's as saved (4.0), else the track's */
             int cur = Q.t[t].cur;
@@ -2093,6 +2143,8 @@ COLD static void load_after(project_extra *xp)
             PS.cur[t] = (uint8_t)cur;
             if (!x.keep_got[t]) keep[t] = Q.t[t].pat[cur];   /* (an older project: as it is) */
         }
+        for (int t = 0; t < NTRK; t++) for (int i = 0; i < SEQ_NPAT; i++) if (PS.s[t][i].preset != -1) PS.s[t][i].gain = (uint16_t)(gain_of(PS.s[t][i].preset) * 1000.0f + 0.5f);   /* (3.4.5: the sounds' levels as they are now, each pattern's too) */
+        if (x.home[78] != MIX_345) mix_345();
         saved_len = proj_measure(&saved_crc);                /* what it is now, to know when it changes */
     }
 }
@@ -2340,7 +2392,7 @@ static void key_on(int k, int t, const uint8_t *n, int nn, float vel, uint32_t l
  * while stopped), recorded as it sounds */
 static void roll_step(void)
 {
-    if (!Q.playing) roll_clock += (uint32_t)(Q.bpm * 4.0f * (float)SEQ_TPS / 60.0f / rate_hz * (float)GB_BLOCK + 0.5f);
+    static uint32_t fr; if (!Q.playing) roll_clock += free_ticks(&fr);
     uint32_t now = Q.playing ? Q.tick : roll_clock, iv = ROLL_TICKS[roll_rate];
     /* 3.3: PLAY or STOP while a roll or the arp runs: their clock changes (the sequencer's, or their own): they go on
      * from now on the new one (they waited, silent, for the old one's time to come round on the new) */
@@ -2370,6 +2422,7 @@ COLD static void transport(int on)                       /* PLAY, and the clock 
 {
     if (on) {
         if (Q.playing) return;
+        if (chain_on && chain_n >= 2 && !Q.song_play) { chain_pos = 0; seq_queue(&Q, scope_one ? trk : -1, chain[0]); }   /* (3.4.5: a chain from its first pattern) */
         seq_play(&Q, 1);
         if (recording_armed) { seq_record(&Q, 1, trk); recording_armed = 0; }
         mclk_start(&MK);                             /* (following a clock: from its next pulse, the downbeat) */
@@ -3194,6 +3247,14 @@ static void step_write(int st, int on)
     for (int i = 0; i < last_chord_n[trk]; i++)
         if (on != seq_step_has(&Q, trk, st, last_chord[trk][i])) seq_step_toggle(&Q, trk, st, last_chord[trk][i], 100);
 }
+/* (3.4.5, issue #33: "erasing a step from the keys does nothing") the step held let go untouched: cleared, as SLOOP 2.8.5's
+ * SEQ + a set step. On a synth track every note of it (its light says "a note", whichever); before, only the last note
+ * played was looked for: any other step got that note too instead of being cleared */
+static void step_clear(int st)
+{
+    if (is_drum(trk)) { step_write(st, 0); return; }
+    int nt; for (int i = 0; i < 16 && seq_step_get(&Q, trk, st, &nt, 0, 0); i++) seq_step_toggle(&Q, trk, st, nt, 0);
+}
 static uint32_t t_half;                     /* when the last half started (for the recording's delay) */
 static uint32_t latency_frames(void)
 {
@@ -3359,7 +3420,7 @@ COLD static void pat_go(int w, int held)
     if (ctap_n < SEQ_NPAT) ctap[ctap_n++] = (uint8_t)w;   /* (several tapped while SAVE is held: a chain, as SLOOP 2.8.5) */
     if (ctap_n >= 2) {
         chain_n = ctap_n; for (int i = 0; i < ctap_n; i++) chain[i] = ctap[i];
-        chain_on = 1; chain_pos = 0; Q.switch_now = 1; seq_song_play(&Q, 0); seq_queue(&Q, scope_one ? trk : -1, chain[0]);
+        chain_on = 1; chain_pos = 0; seq_song_play(&Q, 0); seq_queue(&Q, scope_one ? trk : -1, chain[0]);   /* (the first: at the next bar; already on it: it is its turn) */
         char c[40], *q = put_s(c, "CHAIN ");
         for (int i = 0; i < chain_n && q < c + 30; i++) { if (i) q = put_s(q, " "); q = put_u(q, chain[i] + 1u); }
         *q = 0; say(c);
@@ -3444,7 +3505,7 @@ COLD static void keys(void)
     for (int k = 0; k < 27; k++) {
         if ((rel & (1u << k)) && white_of[k] >= 0 && hold_more && page == hold_page) hold_more &= (uint16_t)~(1u << white_of[k]);
         if ((rel & (1u << k)) && hold_step >= 0 && white_of[k] >= 0 && page * 16 + white_of[k] == hold_step) {
-            if (hold_erase) step_write(hold_step, 0);
+            if (hold_erase) step_clear(hold_step);
             hold_step = -1; hold_more = 0; Q.batch = 0;
         }
         if ((rel & (1u << k)) && (L & (1u << BTN_GLO)) && white_of[k] == 10) seq_fill(&Q, 0);
@@ -3485,7 +3546,7 @@ COLD static void keys(void)
             hold_more = 0;
             hold_step = st;
             Q.batch = 1; Q.batch_done = 0;                   /* (the step's edits from now: one undo) */
-            if (seq_step_has(&Q, trk, st, last_chord[trk][0])) hold_erase = 1;
+            if (seq_step_has(&Q, trk, st, is_drum(trk) ? last_chord[trk][0] : -1)) hold_erase = 1;   /* (3.4.5: a synth's step with any note) */
             else { step_write(st, 1); hold_erase = 0; }
             continue;
         }
@@ -3657,7 +3718,7 @@ COLD static void buttons(void)
     if (ne_sheet && !notes_on()) ne_sheet = 0;
     if (dg_sheet && !grid_on()) dg_sheet = 0;
     if (!lay_on(BTN_SEQ) && hold_step >= 0) {                        /* SEQ let go before the step's key */
-        if (hold_erase) step_write(hold_step, 0);
+        if (hold_erase) step_clear(hold_step);
         hold_step = -1; hold_more = 0; Q.batch = 0;
     }
     if (!lay_on(BTN_EDIT) && hold_step < 0 && sticky != PG_NOTES) Q.batch = 0;   /* (an ERASE hold: one undo; NOTES: a note) */
@@ -4094,7 +4155,7 @@ COLD static void encoders(void)
                 }
                 else if (kn == 3) {
                     int nd = 0; seq_step_get(&Q, trk, st, 0, 0, &nd);
-                    int n64 = nd * 64 / SEQ_TPS + d; n64 = n64 < -32 ? -32 : n64 > 31 ? 31 : n64;
+                    int n64 = seq_nudge64(nd) + d; n64 = n64 < -32 ? -32 : n64 > 31 ? 31 : n64;
                     seq_step_nudge(&Q, trk, st, n64 * SEQ_TPS / 64);
                 }
             }
@@ -4198,7 +4259,7 @@ COLD static void encoders(void)
                 if (dg_row == 0) seq_hit_set(&Q, trk, dg_cur, n, -1, r + d);
                 else if (dg_row == 1) {
                     int nd = 0; seq_step_get(&Q, trk, dg_cur, 0, 0, &nd);
-                    int n64 = nd * 64 / SEQ_TPS + d; n64 = n64 < -32 ? -32 : n64 > 31 ? 31 : n64;
+                    int n64 = seq_nudge64(nd) + d; n64 = n64 < -32 ? -32 : n64 > 31 ? 31 : n64;
                     seq_step_nudge(&Q, trk, dg_cur, n64 * SEQ_TPS / 64);
                 } else if (dg_row == 2) {
                     static const uint8_t FC[3] = { SEQ_ALWAYS, SEQ_FILL, SEQ_NOFILL };
@@ -4308,7 +4369,7 @@ COLD static void encoders(void)
                 if (ne_row == 0) seq_step_flag(&Q, trk, ne_step, SEQ_SLIDE, d > 0);
                 else if (ne_row == 1) {
                     int nd = 0; seq_step_get(&Q, trk, ne_step, 0, 0, &nd);
-                    int n64 = nd * 64 / SEQ_TPS + d; n64 = n64 < -32 ? -32 : n64 > 31 ? 31 : n64;
+                    int n64 = seq_nudge64(nd) + d; n64 = n64 < -32 ? -32 : n64 > 31 ? 31 : n64;
                     seq_step_nudge(&Q, trk, ne_step, n64 * SEQ_TPS / 64);
                 } else if (ne_row == 2) {
                     static const uint8_t FC[3] = { SEQ_ALWAYS, SEQ_FILL, SEQ_NOFILL };
@@ -4544,6 +4605,14 @@ COLD static void encoders(void)
 static void tick(void) { static uint8_t odd; panel_tick(); if ((odd ^= 1u)) usb_tick(); }
 static uint32_t t_ui;                       /* the last pass of the panel and the screen (3.3) */
 static uint32_t t_pot, t_stat, t_autosave, ld_sum, ld_halves, ld_peak;
+/* (3.4.5) a fault of the second core, for GLO > SYSTEM: "2ND CORE STOPPED · AT 01C3A2B4" */
+COLD static char *put_hex(char *p, uint32_t v, int n) { static const char HX[] = "0123456789ABCDEF"; while (n--) *p++ = HX[(v >> (4 * n)) & 15u]; return p; }
+COLD static void fault_text(void)
+{
+    char *p = put_s(crash_msg, "2ND CORE STOPPED");
+    if (fault_last.magic == FAULT_MAGIC && fault_last.core) { p = put_s(p, " · AT "); p = put_hex(p, fault_last.pc, 8); }
+    *p = 0; fault_last.magic = 0;
+}
 COLD __attribute__((noinline)) static void ui_round(void)
 {
     if (cal_step >= 0) { cal_tick(); leds(); msg_tick(); panel_dark(); ui_step(); return; }
@@ -4600,7 +4669,7 @@ COLD __attribute__((noinline)) static void ui_round(void)
         load_avg = ld_sum / ld_halves; load_peak = ld_peak;
         static uint32_t windows; if (++windows > 6u && ld_peak > load_max) load_max = ld_peak;   /* (after the first 3 s: the start is not play) */
         ld_sum = 0; ld_halves = 0; ld_peak = 0;
-        if (c1_fail) { c1_fail = 0; say_bad("CORE 2: FAILED"); }
+        if (c1_fail) { c1_fail = 0; hs[HS_CORE2] = 0; fault_text(); say_bad(crash_msg); }   /* (3.4.5: off for good, HOME > SYSTEM) */
     }
     panel_dark(); audio_yield();
     TWP("ui_step", ui_step());
@@ -4652,7 +4721,7 @@ COLD static int save_now(void)
 COLD __attribute__((noinline)) static void boot_flash(void)
 {
     /* the projects: SPI0 taken from the flash window (we run from RAM), the last project back */
-    smp_bank_set((const uint8_t *)(uintptr_t)(FLASH_WIN + 0x45400u));   /* the sample bank (flash 0x49400 since 3.4.2, tools/mkfw.py BANK_AT), checked once */
+    smp_bank_set((const uint8_t *)(uintptr_t)(FLASH_WIN + 0x45A00u));   /* the sample bank (flash 0x49A00 since 3.4.5, tools/mkfw.py BANK_AT), checked once */
     BOOT_STEP(8);
     flash_ok = flash_open() == 0;
     if (flash_ok) {
@@ -4790,9 +4859,27 @@ COLD static void crumb_report(void)
         /* (3.4.4) the load and the voices at the last half, the chip's reset cause (its raw bits: 4 the watchdog) */
         if (crumb.load <= 999u) { p = put_s(p, " · CPU "); p = put_s(put_u(p, crumb.load), "%"); }
         if (crumb.voices <= 99u) { p = put_s(p, " · "); p = put_s(put_u(p, crumb.voices), " V"); }
-        { uint32_t r = sys_reset_bits() & 0xFFu; static const char HX[] = "0123456789ABCDEF"; p = put_s(p, " · R"); *p++ = HX[r >> 4]; *p++ = HX[r & 15u]; }
+        p = put_s(p, " · R"); p = put_hex(p, sys_reset_bits(), 2);
+        if (crumb.cores == 2u) p = put_s(p, " · 2C");
+        if (fault_last.magic == FAULT_MAGIC) { p = put_s(p, " · "); p = put_hex(p, fault_last.pc, 8); }   /* (3.4.5: where the processor stopped) */
         *p = 0;
+        /* (3.4.5) a restart with both cores at work: one from now on. The same FM-1 restarted again and again before,
+         * at the first notes: 2.8.5 ran on it because it gives its second core up. (Bit 0: switched off and on again so fast that the RAM
+         * kept its contents: no restart) */
+        if (crumb.cores == 2u && !(sys_reset_bits() & 1u)) { c1bar.why = C1_RESTART; c1bar.magic = C1BAR_MAGIC; }
     }
+    fault_last.magic = 0;
+}
+/* (3.4.5) the second core, unless it is barred: started, then checked before it is trusted. Held otherwise */
+COLD static int core2_start(void)
+{
+    fault_init();
+    if (sys_reset_bits() & 1u) c1bar.magic = 0;           /* (switched on: another chance, if its setting is ON) */
+    if (c1bar.magic == C1BAR_MAGIC) { cpu1_stop(); return -1; }
+    if (cpu1_start()) return -1;
+    if (cpu1_core_id() == 1u && cpu1_check()) return 0;
+    cpu1_stop(); c1bar.why = C1_FAILED; c1bar.magic = C1BAR_MAGIC;
+    return -1;
 }
 /* the start, up to the sound on: from the flash window (3.3.3: the slot's room; nothing here runs with it off) */
 COLD __attribute__((noinline)) static void start(uint32_t arg)
@@ -4806,22 +4893,22 @@ COLD __attribute__((noinline)) static void start(uint32_t arg)
                                                            * starts: at the boot loader's, some FM-1s read the flash and the RAM wrong) */
     stack_mark();
     crumb_report();                                       /* (the last run, if a restart ended it) */
-    crumb.magic = CRUMB_MAGIC; crumb.fx = 0; crumb.blocks = 0; crumb.load = 1000u; crumb.voices = 100u; crumb_at(W_NONE);
+    crumb.magic = CRUMB_MAGIC; crumb.fx = 0; crumb.blocks = 0; crumb.load = 1000u; crumb.voices = 100u; crumb.cores = 1u; crumb_at(W_NONE);
 #ifdef BOOT_DIAG
     lcd_init();
     BOOT_STEP(1);
-    int c1 = cpu1_start();
+    int c1 = core2_start();
     BOOT_STEP(2);
     boot_window(3);                                       /* (blocks 3 and 4) */
 #else
-    int c1 = cpu1_start();                                /* first, before any other work */
+    int c1 = core2_start();                               /* first, before any other work */
     lcd_init();
 #endif
     panel_init();
     adc_init();
     keys_map();
     BOOT_STEP(5);
-    if (c1 == 0 && cpu1_core_id() == 1u) two = 1;
+    two = c1 == 0;
     for (int k = 0; k < FM6_NBANK; k++) fb_nm[k][0] = 0;
     snd_init(&S, fxmem, pmem); S.mix_gain = 2.0f;   /* (3.4.2, issue #16: 6 dB up before the limiter) */
     float rate = (float)AUDIO_RATE_NUM / (float)AUDIO_RATE_DEN;
@@ -4851,7 +4938,11 @@ COLD __attribute__((noinline)) static void start(uint32_t arg)
     usb_midi_open();                                      /* (25 ms: before the sound) */
     trs_midi_open();
     if (!boot_msg && hs[HS_LOWCUT]) boot_msg = "SPEAKER LOWCUT ON: HOME > AUDIO";   /* (4.0.2, issue #11: a low cut no one saw) */
-    splash_bad = (uint8_t)(!two || crash_msg[0]); splash_say = !two ? "CORE 2: SILENT" : crash_msg[0] ? crash_msg : safe_start ? "SAFE START: AN EMPTY PROJECT" : boot_msg;   /* (3.3: no popup with the name and version) */
+    /* (3.4.5) the setting follows (saved with the project); turned off by you, the core is held: one core, for real */
+    if (c1bar.magic == C1BAR_MAGIC) hs[HS_CORE2] = 0;
+    if (!hs[HS_CORE2] && two) { cpu1_stop(); two = 0; c1_held = 1; }
+    splash_bad = (uint8_t)((!two && !c1_held) || crash_msg[0]);
+    splash_say = c1bar.magic == C1BAR_MAGIC ? (c1bar.why == C1_RESTART ? "RESTARTED: ONE CORE NOW" : "2ND CORE OFF: READS WRONG") : !two && !c1_held ? "CORE 2: SILENT" : crash_msg[0] ? crash_msg : safe_start ? "SAFE START: AN EMPTY PROJECT" : boot_msg;   /* (3.3: no popup with the name and version) */
     if ((panel_raw_buttons() & 3u) == 3u) { cal_start(); if (splash_bad) say_bad(splash_say); }   /* OCT- and OCT+ held: the calibration, as on SLOOP */
     else { splash_on = 1; splash_t0 = time_ticks(); }
     BOOT_STEP(17);
@@ -4890,7 +4981,6 @@ static void audio_half(void)
     if (ay_quiet == 2) tw_quiet_half = 1;
 #endif
     int32_t *h = audio_free_half();
-    int pl = audio_playing_half();
     if (ay_quiet == 2) {                                 /* (a load: the sound being replaced is not played) */
         for (uint32_t i = 0; i < 2u * HALF_FRAMES; i++) h[i] = 0;
         audio_half_done(); ay_busy = 0;
@@ -4914,9 +5004,9 @@ static void audio_half(void)
         for (uint32_t i = 0; i < HALF_FRAMES; i++) { int32_t g = (int32_t)(HALF_FRAMES - 1u - i); h[2 * i] = (int32_t)((int64_t)h[2 * i] * g / HALF_FRAMES); h[2 * i + 1] = (int32_t)((int64_t)h[2 * i + 1] * g / HALF_FRAMES); }
         ay_quiet = 2;
     }
-    if (audio_playing_half() != pl) late++;
     audio_half_done();
     uint32_t pct = (time_ticks() - t0) * 100u / half_ticks;
+    crumb.cores = two && hs[HS_CORE2] ? 2u : 1u;
     crumb.load = pct > 999u ? 999u : pct; crumb.voices = (uint32_t)snd_voices(&S);   /* (3.4.4: told after a restart) */
     ld_sum += pct; ld_halves++; if (pct > ld_peak) ld_peak = pct;
     if (pct > 85u) {                                 /* the load guard (G14) */
@@ -5003,10 +5093,14 @@ int app_main(uint32_t arg)
             if ((uint32_t)(time_ticks() - t_ui) < 60000u * lsb) continue;
         }
         if (chain_on && chain_n >= 2 && Q.playing && !Q.song_play) {   /* (the quick chain: in RAM, a save does not stop it) */
-            int rt = scope_one ? trk : 0; Q.lead = (uint8_t)rt;          /* (3.3.7: its pattern's end is the change point) */
-            if (Q.t[rt].next == SEQ_NONE) { chain_pos = (uint8_t)((chain_pos + 1u) % chain_n); seq_queue(&Q, scope_one ? trk : -1, chain[chain_pos]); }
+            int rt = scope_one ? trk : 0; Q.lead = (uint8_t)(scope_one ? trk : SEQ_LEAD_LONGEST);   /* (3.3.7: its pattern's end is the change point; 3.4.5, #58: every track, the longest's) */
+            if (Q.t[rt].next == SEQ_NONE) { Q.switch_now = 1; chain_pos = (uint8_t)((chain_pos + 1u) % chain_n); seq_queue(&Q, scope_one ? trk : -1, chain[chain_pos]); }
         }
-        if (saving && (store_erasing() || (uint32_t)(time_ticks() - t_half) < half_ticks - 1300u * lsb)) {   /* a save: one flash operation at a time, never a wait; (3.3.8) a page only with 1.3 ms left before the next half */
+        /* (3.4.5) a sound that takes 78 to 85 % of the time (what the load guard keeps a heavy project at) never left those
+         * 1.3 ms: the save stood at SAVING until STOP. Waited for 0.1 s, a step is done with what is left */
+        static uint32_t t_step;
+        if (saving && (store_erasing() || (uint32_t)(time_ticks() - t_half) < half_ticks - 1300u * lsb || (uint32_t)(time_ticks() - t_step) > 100000u * lsb)) {
+            t_step = time_ticks();   /* a save: one flash operation at a time, never a wait; (3.3.8) a page only with 1.3 ms left before the next half */
             crumb_at(W_SAVE);
             int r; TWP("store_step", r = store_step());
             if (r == 3) { if (ed_wr.on && ed_wr.kind == 0) TWP("ed_proj_pump", ed_proj_pump()); else TWP("proj_feed", proj_feed()); }   /* (the flash idle, the window on: its next part) */

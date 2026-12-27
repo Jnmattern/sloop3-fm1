@@ -5,13 +5,13 @@ set -eu
 TC=${1:-${PI32V2_LLVM:-toolchain/bin}}
 O=build/fw; rm -rf $O; mkdir -p $O/o
 CF="${BOOT_DIAG:+-DBOOT_DIAG} -mcpu=ac791n -O2 -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Wno-unused-parameter"
-for f in engine/sound.c engine/fx.c engine/common.c engine/va.c engine/drum.c engine/fm.c engine/lofi.c engine/pd.c engine/wheel.c engine/noise.c engine/voice.c engine/trio.c engine/phys.c engine/fm6.c engine/sample.c engine/grain.c engine/trackfx.c engine/texture.c engine/engines.c core/libc.c hal/fm1/audio.c; do
+for f in engine/sound.c engine/fx.c engine/common.c engine/va.c engine/drum.c engine/fm.c engine/lofi.c engine/pd.c engine/wheel.c engine/noise.c engine/voice.c engine/trio.c engine/phys.c engine/fm6.c engine/sample.c engine/grain.c engine/trackfx.c engine/engines.c core/libc.c hal/fm1/audio.c; do
   "$TC/clang" $CF -c $f -o $O/o/$(basename $f .c).o
 done
 # the interface and the projects: small rather than fast (they run between audio blocks, with time to spare); the
 # master bus too (its loops run once a block, on the mix: not per voice); the hardware's drivers
 for f in engine/drumkits.c engine/fm6_patches.c engine/slice.c hal/fm1/irq.c hal/fm1/board.c hal/fm1/cpu1.c hal/fm1/adc.c hal/fm1/panel.c hal/fm1/flash.c hal/fm1/usb.c hal/fm1/uart.c hal/fm1/sys.c \
-         engine/master.c seq/seq.c app/store.c app/harmony.c app/arp.c app/midi.c app/psound.c fw/main.c; do
+         engine/master.c engine/texture.c seq/seq.c app/store.c app/harmony.c app/arp.c app/midi.c app/psound.c fw/main.c; do
   "$TC/clang" $(echo "$CF" | sed 's/-O2/-Os/') -c $f -o $O/o/$(basename $f .c).o
 done
 # what runs seldom, or once a screen: the smallest (3.1.6: the room for the visualiser)
@@ -47,7 +47,7 @@ import struct; b=open('$O/ram.bin','rb').read(); b+=bytes(-len(b)%4); print(hex(
 "$TC/clang" -mcpu=ac791n ${BOOT_DIAG:+-DBOOT_DIAG} -DPACKED -DPAYLOAD="\"$O/ram.pk\"" -DXCODE="\"$O/xcode.bin\"" -c fw/xip.S -o $O/xip.o
 "$TC/ld.lld" -T fw/xip.ld -o $O/app.elf $O/xip.o $O/unpack.o
 "$TC/llvm-objcopy" -O binary $O/app.elf $O/app.bin
-# the area: the firmware, then the sample bank at flash 0x49400 (3.4.2) (assets/samples.bin, tools/mksamples.py); the projects
+# the area: the firmware, then the sample bank at flash 0x49A00 (3.4.5) (assets/samples.bin, tools/mksamples.py); the projects
 # begin at 0x7A000 (app/store.h): the area, from 0x4000, must end before
 python3 tools/mkfw.py $O/app.bin $O/fw.area assets/samples.bin
 test $(wc -c < $O/fw.area) -le $((0x78000 - 0x4000)) || { echo "the area would run into your FM6 bank and SYN kits (0x78000, app/xbank.h)"; exit 1; }

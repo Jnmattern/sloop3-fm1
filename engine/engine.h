@@ -216,6 +216,17 @@ typedef struct { float a1, a2, a3, k; } gb_svf;
 void gb_svf_set(gb_svf *f, float hz, float k);
 /* tan(pi x) for 0 <= x < 0.5, from the quarter-wave sine */
 GB_INLINE float gb_tan_pi(float x) { float c = gb_sin_turn(0.5f * x + 0.25f); return gb_sin_turn(0.5f * x) / (c > 1e-4f ? c : 1e-4f); }
+/* (3.4.5, issues #16 #34 #44 #54 #59 #63 #64: "the volume way too low", "the basses do not cut through", "the drums way
+ * too loud") the tracks' part of the mix. Measured against SLOOP 2.8.5, the same phrases on the same sounds, MASTER full:
+ * its synths and its drums came out as loud (-21 LUFS both); here the synths were 18 dB under it, the drums at its level.
+ * A drum kit's hit is made near full scale, a synth's voice near a twentieth of it (32 voices in all: nothing clips):
+ * the strips bring them together. The buses run at a quarter of the scale the limiter sees (GB_BUS): a dense mix, two to
+ * four times the limiter's ceiling before it, still fits the effects' and the punch-ins' 16-bit lines unclipped; what is made on the buses themselves (DUST, TEXTURE, CRUSH...) is scaled by it */
+#define GB_BUS 0.25f
+#define GB_UP_SYNTH (8.0f * GB_BUS)
+/* (Sam, on the FM-1: "the drums are weak beside the other tracks") at 2.8.5's own balance they were: the kit 7 dB up, its
+ * kicks 4 (drum.c GB_KICK_GAIN gone: they alone stood over 2.8.5's, the snares and the hats under) */
+#define GB_UP_DRUM (2.24f * GB_BUS)
 /* polyBLEP: the residual that removes a step's aliasing; t the phase (0..1), dt the increment */
 GB_INLINE float gb_blep(float t, float dt)
 {
@@ -278,7 +289,8 @@ typedef struct gb_sound {
     int16_t *rev_line[8]; uint32_t rev_n[8], rev_pos[8];
     float rev_lp[8], rev_fb, rev_damp;
     /* the limiter */
-    float lim_gain, lim_env;
+    float lim_gain, lim_env;                  /* (3.4.5: lim_env the peak the gain fits, held lim_hold blocks) */
+    float ulim_gain, ulim_env; uint8_t lim_hold, ulim_hold;   /* (the same for USB AUDIO FULL) */
     float mix_gain;                 /* (3.4.2, issue #16) the mix before the limiter: 1 (snd_init), the FM-1's 2 (fw/main.c) */
     uint8_t lowcut;                                    /* HOME > AUDIO SPEAKER: the speaker's low cut (12 dB/oct ~110 Hz), the drums' lows carried up;
                                                         * 2 (4.0.2): the drums' only, the firmware cuts the DAC's out itself (the USB audio stays whole) */

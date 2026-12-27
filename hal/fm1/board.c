@@ -82,6 +82,16 @@ int lcd_tile_busy(void)
     tile_on = 0;
     return 0;
 }
+/* (3.4.5, issue #46, by davydegravy; the table from sloop-fm1#269, tried on two of the newer FM-1s) the panel's voltages,
+ * VCOM and gamma, as M-VAVE's own firmware (V15, V16) sets them at the start on every FM-1. Left at the controller's
+ * own, the original panels look right, the newer ones faded. Each entry: the register, how many values, the values */
+static const uint8_t LCD_SETUP[] = {
+    0xB2, 5, 0x0C, 0x0C, 0x0C, 0x00, 0x33,   0xB7, 1, 0x56,   0xBB, 1, 0x18,          /* PORCTRL, GCTRL, VCOMS */
+    0xC0, 1, 0x2C,   0xC2, 1, 0x01,   0xC3, 1, 0x1F,   0xC4, 1, 0x20,                 /* LCMCTRL, VDVVRHEN, VRHS, VDVS */
+    0xC6, 1, 0x0F,   0xD0, 2, 0xA6, 0xA1,                                              /* FRCTRL2, PWCTRL1 */
+    0xE0, 14, 0xD0, 0x0D, 0x14, 0x0B, 0x0B, 0x07, 0x3A, 0x44, 0x50, 0x08, 0x13, 0x13, 0x2D, 0x32,   /* PVGAMCTRL */
+    0xE1, 14, 0xD0, 0x0D, 0x14, 0x0B, 0x0B, 0x07, 0x3A, 0x44, 0x50, 0x08, 0x13, 0x13, 0x2D, 0x32,   /* NVGAMCTRL */
+};
 void lcd_init(void)
 {
     pin_out(LCD_CS, 1); pin_out(LCD_DC, 0); pin_out(LCD_CLK, 0); pin_out(LCD_MOSI, 0);
@@ -93,6 +103,7 @@ void lcd_init(void)
     uint8_t v = 0x55; lcd_cmd(0x3A); lcd_data(&v, 1);
     v = 0x00; lcd_cmd(0x36); lcd_data(&v, 1);
     lcd_cmd(0x21); lcd_cmd(0x13);
+    for (const uint8_t *p = LCD_SETUP; p < LCD_SETUP + sizeof LCD_SETUP; p += 2 + p[1]) { lcd_cmd(p[0]); lcd_data(p + 2, p[1]); }
     lcd_fill(0, 0, 240, 240, 0x0000);
     lcd_cmd(0x29);
     pin_set(LCD_BL, 0);

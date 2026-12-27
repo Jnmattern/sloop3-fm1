@@ -73,13 +73,13 @@ static int wm(const char *s) { gfx_condense(CX_S); int r = gfx_text_w(&font_m, s
 static void tsc(int cx, int y, const char *s, uint16_t c) { ts(cx - ws(s) / 2, y, s, c); }
 static void tsr(int rx, int y, const char *s, uint16_t c) { ts(rx - ws(s), y, s, c); }
 /* s cut to n characters and to w px (b holds 24) */
-static const char *cut(char *b, const char *s, int n, int w)   /* (n characters: a UTF-8 one is never split) */
+static const char *cutn(char *b, int cap, const char *s, int n, int w)   /* (n characters: a UTF-8 one is never split; cap: b's bytes) */
 {
     int i = 0, c = 0;
     if (!s) s = "";
     while (s[i] && c < n) {
         int l = ((uint8_t)s[i] & 0xE0) == 0xC0 ? 2 : ((uint8_t)s[i] & 0xF0) == 0xE0 ? 3 : 1;
-        if (i + l > 23) break;
+        if (i + l > cap - 1) break;
         for (int k = 0; k < l && s[i]; k++, i++) b[i] = s[i];
         c++;
     }
@@ -90,6 +90,9 @@ static const char *cut(char *b, const char *s, int n, int w)   /* (n characters:
     while (i && ws(b) > w) { do i--; while (i && ((uint8_t)b[i] & 0xC0) == 0x80); b[i] = 0; }
     return b;
 }
+static const char *cut(char *b, const char *s, int n, int w) { return cutn(b, 24, s, n, w); }
+/* (3.4.5, issue #49: "26/3" for 26/37) a message whole: 24 bytes cut the longer ones, the narrow letters had the room */
+#define CUTMSG(b, s) cutn(b, (int)sizeof(b), s, 40, 232)
 static void rect(int x, int y, int w, int h, uint16_t c) { if (w > 0 && h > 0) gfx_fill(x, y, w, h, c); }
 static void frame1(int x, int y, int w, int h, uint16_t c)
 {
@@ -134,9 +137,9 @@ static void dials(const ui_view *v, int y0, const char *msg, int bad)
 {
     if (!gfx_visible(0, y0, GFX_W, GFX_H - y0)) return;
     if (msg && msg[0]) {
-        char b[32];
+        char b[64];
         rect(0, y0 + 10, 240, 32, bad ? TE_RED : WHITE);
-        tsc(120, y0 + 18, cut(b, msg, 29, 232), bad ? WHITE : RGB(0, 0, 0));
+        tsc(120, y0 + 18, CUTMSG(b, msg), bad ? WHITE : RGB(0, 0, 0));
         return;
     }
     for (int k = 0; k < 4; k++) {
@@ -213,9 +216,9 @@ static void te_header(const ui_view *v, const char *title, uint16_t tc)
 static void draw_head(const ui_view *v, const char *msg, int bad)
 {
     if (!gfx_visible(0, 0, GFX_W, H_HEAD + 1)) return;
-    char b[24];
+    char b[64];
     rect(0, H_HEAD, 240, 1, C_LINE);
-    if (msg && msg[0]) { ts(4, 1, cut(b, msg, 29, 232), bad ? TE_RED : C_HI); return; }
+    if (msg && msg[0]) { ts(4, 1, CUTMSG(b, msg), bad ? TE_RED : C_HI); return; }
     if (v->playing) for (int i = 0; i < 5; i++) rect(4 + i * 2, 4 + i, 2, 10 - 2 * i, WHITE);
     else rect(4, 5, 8, 8, C_HI);
     if (v->recording || v->armed) disc(21, 9, 4, v->recording || v->blink ? TE_RED : C_GRAY);
@@ -675,10 +678,10 @@ static void page_menu(const ui_view *v)
 {
     static const char *const MS[5] = { "SCREEN", "LIGHTS", "AUDIO", "SEQ", "SYSTEM" };
     int sec = v->dpage % 5;
-    char b[24];
+    char b[64];
     if (gfx_visible(0, 0, GFX_W, 21)) {
         const char *m = v->toast ? v->toast : v->info;
-        if (m && m[0]) ts(4, 1, cut(b, m, 29, 232), C_HI);
+        if (m && m[0]) ts(4, 1, CUTMSG(b, m), C_HI);
         else { ts(4, 1, "MENU", C_HI); char *p = b; const char *q = MS[sec]; while (*q) *p++ = *q++; *p++ = ' '; p = put_u(p, (uint32_t)sec + 1u); *p++ = '/'; *p++ = '5'; *p = 0; tsr(236, 1, b, C_GRAY); }
         rect(0, H_HEAD, 240, 1, C_LINE);
     }
@@ -985,7 +988,7 @@ void ui_draw(const ui_view *v)
     if (v->page == UI_VIS) {
         vis_draw();
         const char *m = v->toast ? v->toast : v->info;
-        if (m && m[0] && gfx_visible(0, 0, GFX_W, 20)) { char b[32]; rect(0, 0, 240, 20, BG); ts(4, 2, cut(b, m, 29, 232), C_HI); }
+        if (m && m[0] && gfx_visible(0, 0, GFX_W, 20)) { char b[64]; rect(0, 0, 240, 20, BG); ts(4, 2, CUTMSG(b, m), C_HI); }
         saved_banner(v);
         return;
     }

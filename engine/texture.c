@@ -176,7 +176,7 @@ void texture_mix(gb_sound *s, float *ml, float *mr, float duck0, float duck1)
     }
     if (s->tx[2]) gb_svf_dj(tl, tr, (float)(int8_t)s->tx[2] * (1.0f / 64.0f), T.f, 0.75f);
     else T.f[0] = T.f[1] = T.f[2] = T.f[3] = 0.0f;
-    float k1 = (float)(lvl * lvl) * (0.517f / 16129.0f) * mv, dg = (g1 - g0) * (1.0f / GB_BLOCK), dd = (duck1 - duck0) * (1.0f / GB_BLOCK);
+    float k1 = (float)(lvl * lvl) * (0.517f / 16129.0f * GB_BUS) * mv, dg = (g1 - g0) * (1.0f / GB_BLOCK), dd = (duck1 - duck0) * (1.0f / GB_BLOCK);
     for (int i = 0; i < GB_BLOCK; i++) {
         float g = (g0 + dg * (float)i) * k1;
         if (s->tx[6]) g *= duck0 + dd * (float)i;

@@ -82,6 +82,73 @@ static double heard3(int i, int spk)
         for (int k = 0; k < 3; k++) { int nt = 48 + 12 * k + t; p += heard(i, nt < 24 ? nt + 12 : nt > 100 ? nt - 12 : nt, spk); }
     return 10.0 * log10(p / (3.0 * reps) + 1e-20);
 }
+/* (3.4.5, issues #34 #44 #59: "the basses do not cut through as on 2.8") each sound's loudness as it is played: the
+ * phrase that fits it, as SLOOP 2.8.5's own tests/preset_level.c measured its sounds (a bass line from C2, held chords,
+ * comping, a melody; 4.75 s at 100 BPM), through the whole mix as the firmware sets it (the track at its default level,
+ * MASTER full, under the limiter), in LUFS (ITU BS.1770, gated). Before, single notes from C3 up: the basses, played an
+ * octave or two lower, came out 2 to 6 dB under the others. */
+enum { R_BASS, R_HELD, R_COMP, R_MELODY, R_ONE };
+static int has(const char *n, const char *w) { return strstr(n, w) != 0; }
+static int role_of(const char *n)
+{
+    static const char *const B[] = { "BASS", "808", "ACID", "REESE", "WOBBLE", "SUB", "BOOM", 0 },
+        *const H[] = { "PAD", "STR", "CHOIR", "OOH", "ORGAN", "ORGN", "GOSPEL", "B3", "CLOUD", "HAZE", "ATMOS", "ENSEMBLE", "DRONE", "SHIMMER", "OCEAN", "RISER", "WIND", "HISS", "VINYL", "RAIN", "BOWL", "BOW", "TANPURA", 0 },
+        *const C[] = { "RHODES", "WURLI", "CLAV", "KEYS", "STAB", "PNO", "PIANO", "VIBES", "BRASS", "HORN", "ACCORDION", "POLY", 0 };
+    for (int i = 0; B[i]; i++) if (has(n, B[i])) return R_BASS;
+    for (int i = 0; H[i]; i++) if (has(n, H[i])) return R_HELD;
+    if ((has(n, "STAB") && !has(n, "HORN") && !has(n, "STRING")) || has(n, "CHORD")) return R_ONE;
+    for (int i = 0; C[i]; i++) if (has(n, C[i])) return R_COMP;
+    return R_MELODY;
+}
+typedef struct { uint8_t step, note, len; } ev_t;
+static const ev_t BASS[] = {{0, 36, 3}, {4, 36, 1}, {6, 43, 2}, {8, 41, 3}, {12, 39, 2}, {14, 38, 2}, {16, 36, 3}, {20, 36, 1}, {22, 43, 2}, {24, 46, 3}, {28, 43, 4}};
+static const ev_t MELODY[] = {{0, 72, 2}, {2, 75, 2}, {4, 77, 3}, {8, 79, 2}, {10, 77, 2}, {12, 75, 4}, {16, 72, 2}, {18, 70, 2}, {20, 72, 3}, {24, 67, 4}, {28, 70, 2}, {30, 72, 2}};
+static const uint8_t CHORD[2][4] = {{60, 63, 67, 70}, {58, 62, 65, 68}};
+static const uint8_t COMP[] = {0, 3, 6, 10, 12, 16, 19, 22, 26, 28};
+static uint32_t off_at[128]; static uint8_t held[128];
+static void play(int note, int vel, uint32_t off) { snd_note_on(&S, GB_OWNER(OWN_KEY, 0), 0, note, (float)vel / 127.0f); held[note] = 1; off_at[note] = off; }
+static double phrase(int i, double gain, FILE *raw, int full)
+{
+    enum { FS = 44100, STEP = FS * 60 / 100 / 4, NB = FS * 9 / 2 / GB_BLOCK, TAIL = FS / 4 / GB_BLOCK, HOP = 69, WINB = 276 };
+    static double eb[NB + TAIL]; int32_t o[2 * GB_BLOCK]; int role = role_of(gb_presets[i].name);
+    float mst = full ? 0.5f : 0.02f;                    /* (20: far under the limiter; put back below) */
+    gb_blocks = 0; snd_init(&S, fx, 0); S.mix_gain = 2.0f; sm_jump(&S.master, mst);
+    S.trk[0].patch.engine = gb_presets[i].engine; preset_apply(&S, 0, i);
+    if (gain > 0.0) S.trk[0].patch.gain = (float)gain;
+    sm_jump(&S.trk[0].level, 0.45f); sm_jump(&S.trk[0].pan, 0.5f); S.dly_fb = 0.45f; S.rev_fb = 0.82f;
+    memset(held, 0, sizeof held);
+    bq k[2]; kw_init(k);
+    for (uint32_t b = 0; b < NB + TAIL; b++) {
+        uint32_t s0 = b * GB_BLOCK, s1 = s0 + GB_BLOCK;
+        for (int n = 0; n < 128; n++) if (held[n] && (off_at[n] < s1 || b >= NB)) { snd_note_off(&S, GB_OWNER(OWN_KEY, 0), 0, n); held[n] = 0; }
+        for (uint32_t st = 0; st < 32u && b < NB; st++) {
+            uint32_t at = st * STEP;
+            if (at < s0 || at >= s1) continue;
+            if (role == R_BASS || role == R_MELODY) {
+                const ev_t *ev = role == R_BASS ? BASS : MELODY; int ne = role == R_BASS ? (int)(sizeof BASS / sizeof BASS[0]) : (int)(sizeof MELODY / sizeof MELODY[0]);
+                for (int j = 0; j < ne; j++) if (ev[j].step == st) play(ev[j].note, 100, at + ev[j].len * STEP - STEP / 4u);
+            } else if (role == R_HELD) { if (st == 0 || st == 16) for (int j = 0; j < 4; j++) play(CHORD[st / 16u][j], 90, at + 15u * STEP); }
+            else for (unsigned n = 0; n < sizeof COMP; n++) if (COMP[n] == st) for (int j = 0; j < (role == R_ONE ? 1 : 4); j++) play(CHORD[st / 16u][j], 95, at + 2u * STEP - STEP / 3u);
+        }
+        snd_render(&S, o); double e = 0;
+        for (int n = 0; n < GB_BLOCK; n++) {
+            float m = (float)(((double)snd_last_l[n] + snd_last_r[n]) * 0.25 * (full ? 1.0 : 0.5 / mst));   /* (the DAC, 6 dB under: fw/main.c) */
+            if (raw) fwrite(&m, 4, 1, raw);
+            double y = bq_run(&k[1], bq_run(&k[0], m)); e += y * y;
+        }
+        eb[b] = e;
+    }
+    double w[64]; int nw = 0; double sum = 0; int c = 0;
+    for (int b = 0; b + WINB <= NB + TAIL && nw < 64; b += HOP) { double e = 0; for (int j = 0; j < WINB; j++) e += eb[b + j]; w[nw++] = e / (WINB * GB_BLOCK); }
+    for (int j = 0; j < nw; j++) if (10 * log10(w[j] + 1e-20) - 0.691 > -70) { sum += w[j]; c++; }
+    if (!c) return -99.0;
+    double rel = 10 * log10(sum / c) - 10; sum = 0; c = 0;
+    for (int j = 0; j < nw; j++) if (10 * log10(w[j] + 1e-20) > rel) { sum += w[j]; c++; }
+    return 10 * log10(sum / c) - 0.691;
+}
+/* where each kind of part sits (a drum kit's beat: -23): the basses a little over the rest, as 2.8.5 */
+static const double ROLE_LUFS[5] = { -19.0, -20.0, -19.0, -20.0, -20.0 };
+static double off_of(int i, double gain) { return phrase(i, gain, 0, 0) - ROLE_LUFS[role_of(gb_presets[i].name)]; }
 static int cmp(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
 int main(int argc, char **argv)
 {
@@ -118,6 +185,12 @@ int main(int argc, char **argv)
         }
         fclose(f); printf("tools/drumtrims.txt: %d keys trimmed (%d kits)\n", nt, nk);
         return 0;
+    }
+    if (argc > 3 && !strcmp(argv[1], "phrases")) {              /* (3.4.5) every sound's phrase, MASTER full: OUT.raw (mono floats, the DAC's
+                                                                 * full scale 1), OUT.txt ("role name" a line), to compare with 2.8.5's */
+        FILE *raw = fopen(argv[2], "wb"), *rep = fopen(argv[3], "w"); if (!raw || !rep) return 1;
+        for (int i = 0; i < gb_npresets; i++) if (gb_presets[i].engine != ENG_DRUM && strcmp(gb_presets[i].name, "USR SLICE")) { fprintf(rep, "%d %s\n", role_of(gb_presets[i].name), gb_presets[i].name); phrase(i, 0, raw, argc < 5); }
+        fclose(raw); fclose(rep); return 0;
     }
     if (argc > 1 && !strcmp(argv[1], "peaks")) {                /* (3.4.1) each sound's peak, full velocity, C2..C6, the track at 1 */
         for (int i = 0; i < gb_npresets; i++) {
@@ -157,24 +230,20 @@ int main(int argc, char **argv)
         }
         return 0;
     }
-    /* (3.4.1) the gains from the sounds as heard (heard3: their effects, three keys, K-weighted), so that all are as
-     * loud as the middle one; a few passes, as a sound's drive does not follow its gain. USR SLICE plays your
-     * sample: not measured here */
-    static double gn[512], db[512], srt[512], be[512], bg[512]; int n = 0, idx[512];
+    /* (3.4.5) the gains from the phrases (phrase, ROLE_LUFS); a few passes, as a sound's drive does not follow its gain.
+     * USR SLICE plays your sample: not measured here */
+    static double gn[512], db[512], be[512], bg[512]; int n = 0, idx[512];
     for (int i = 0; i < gb_npresets; i++) if (gb_presets[i].engine != ENG_DRUM && strcmp(gb_presets[i].name, "USR SLICE")) { idx[n] = i; gn[n] = preset_gain(i); n++; }
-    double target = 0;
     for (int pass = 0; pass < (check ? 1 : 8); pass++) {
-        for (int j = 0; j < n; j++) { g_try = gn[j]; db[j] = heard3(idx[j], 0); }
-        g_try = -1.0;
-        if (pass == 0) { memcpy(srt, db, sizeof(double) * n); qsort(srt, n, sizeof(double), cmp); target = srt[n / 2]; }
+        for (int j = 0; j < n; j++) db[j] = off_of(idx[j], gn[j]);
         if (check) break;
         double worst = 0;
         for (int j = 0; j < n; j++) {
-            double e = db[j] - target; if (fabs(e) > worst) worst = fabs(e);
+            double e = db[j]; if (fabs(e) > worst) worst = fabs(e);
             if (pass == 0 || fabs(e) < be[j]) { be[j] = fabs(e); bg[j] = gn[j]; }   /* (the best gain so far: kept) */
             gn[j] *= pow(10.0, -e * (pass < 2 ? 1.0 : 0.6) / 20.0); gn[j] = gn[j] < 0.05 ? 0.05 : gn[j] > 20.0 ? 20.0 : gn[j];
         }
-        printf("pass %d: the farthest %.1f dB from the middle\n", pass + 1, worst);
+        printf("pass %d: the farthest %.1f dB off\n", pass + 1, worst);
         if (worst < 0.3) break;
     }
     if (!check) for (int j = 0; j < n; j++) gn[j] = bg[j];
@@ -191,11 +260,11 @@ int main(int argc, char **argv)
     }
     int bad = 0; double lo = 99, hi = -99;
     for (int j = 0; j < n; j++) {
-        double d = db[j] - target;
+        double d = db[j];
         if (d < lo) lo = d;
         if (d > hi) hi = d;
         if (fabs(d) > 1.5) { bad++; printf("  %s: %+.1f dB\n", gb_presets[idx[j]].name, d); }
     }
-    printf("levels: %d synth sounds, as heard, within %+.1f .. %+.1f dB, %d off by more than 1.5 dB\n", n, lo, hi, bad);
+    printf("levels: %d synth sounds, playing their phrase, within %+.1f .. %+.1f dB, %d off by more than 1.5 dB\n", n, lo, hi, bad);
     return bad != 0;
 }

@@ -24,6 +24,19 @@ m-bootloader)
 
 ## What's new
 
+**3.4.5: steadier, louder, and the tempo right.** The restarts some FM-1s had as soon as a note played come from their
+second core, which reads the memory wrong now and then: it is checked at each start and given up at the first sign, the
+sound going on with one core, as SLOOP 2.8 does (#40, #57). The synths and the basses play at SLOOP 2.8.5's
+level: measured on the same phrases, they were 12 to 18 dB under it (#16, #34, #44, #54, #59, #63, #64). The drums sit
+beside them, about 6 dB more present than on SLOOP 2.8.5, and each factory sound's level is now set on a phrase that
+fits it. The limiter no longer buzzes on a loud bass (#7). The
+count-in and the arpeggiator follow the tempo while stopped (#41, #47, #62). A chain plays each pattern whole, a
+repeated one as many times (#58). SEQ + a set step clears it (#33), CLICK is kept (#55), NUDGE moves by one (thanks
+Yannic van den Berg, #32), long messages are whole (#49). macOS 13 to 15 see the audio input (thanks jalivert, #60) and
+the newer FM-1s' screens have their colours back (thanks davydegravy, #46). The web editor reads and saves the FM6 bank and the drum
+synth again when an answer comes twice or late (#65). **An older project is adapted when it opens:
+listen to its mix, then save it.**
+
 **3.4.4: no more crackle on the drums' grid with a full pattern.** Each screen read every step of the playing
 pattern once per step and per sound (256 times for the drums' grid), a few milliseconds with a full pattern on top of
 a heavy sound: the half came late, a crackle a quarter of a second apart. The screen's steps are now read in one pass

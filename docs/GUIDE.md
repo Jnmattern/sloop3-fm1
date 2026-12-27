@@ -92,7 +92,7 @@ step early or leaves a hole at the end; a "1" played again just before REC is ke
   a layer, the title stays.
 - **What matters** (a save you asked for, a confirmation such as AGAIN TO ERASE, a project or a bank received from
   the editor) shows in the window at the top, green frame; **an error**, red frame (SAVE FAILED,
-  CPU OVERLOAD: VOICES CUT, CORE 2: FAILED…).
+  CPU OVERLOAD: VOICES CUT, 2ND CORE STOPPED…).
 
 The autosave opens no window: PROJECT SAVED (AUTO) is written in the title line.
 While it plays, a save never stops the sound. In the rare case where the flash would first have to be erased (a dozen
@@ -157,13 +157,13 @@ power-on (SPEAKER LOWCUT ON: HOME > AUDIO).
 | SAVE tapped, on the main screen | **SONG 1/3** (the patterns on the keys), **SONG 2/3** (the song line by line), **PROJECT 3/3**: KNOB 1 **SAVE**, KNOB 2 **NEW**, KNOB 3 **LOAD** (the saved project); NEW and LOAD ask for one more turn when something would be lost. SELECT goes from one page to the next, SAVE from SONG to PROJECT and back, HOME leaves |
 | OCT- / OCT+ on SONG 2/3 | **OCT-** toggles the selected track's mute on the selected line, like **M** in the HTML editor. **OFF** marks a mute. Playback applies the change the next time the line starts. **OCT+** toggles the selected track's live **SOLO**, as in MIX. |
 | SAVE tapped, on a sound's page | PRESETS, USER (SLOT LOAD ERASE SAVE: your 32 sounds), PATTERNS (PAT ERASE LOAD SAVE), TOOLS (CLRSQ INIT NEW) |
-| SAVE held | 1–8 **tapped**: that pattern, as it was saved, on the bar (stopped: at once); the one playing comes back as saved; several tapped without letting go of SAVE: a **chain**. **Held 1.5 s** (its tile fills): what plays is saved into that pattern, and the project with it; a pattern already used asks once more (AGAIN: SAVE INTO n). A big green **✓ SAVED** says it is done. 13 LOOP / SONG (on the SONG pages: from the LINE shown, then round to line 1), 14 SONG REC, 15 this track / all, 16 the SONG screen |
+| SAVE held | 1–8 **tapped**: that pattern, as it was saved, on the bar (stopped: at once); the one playing comes back as saved; several tapped without letting go of SAVE: a **chain** (each pattern plays whole, to the end of its longest track that has notes; one tapped twice plays twice; PLAY starts it from its first). **Held 1.5 s** (its tile fills): what plays is saved into that pattern, and the project with it; a pattern already used asks once more (AGAIN: SAVE INTO n). A big green **✓ SAVED** says it is done. 13 LOOP / SONG (on the SONG pages: from the LINE shown, then round to line 1), 14 SONG REC, 15 this track / all, 16 the SONG screen |
 | HOME | **tapped**: the main screen (there: the visualiser). **Held 0.7 s: the menu** (SCREEN, LIGHTS, AUDIO, SEQ, SYSTEM), which stays open when you let go; SELECT the sections, KNOB 1–4 their settings, HOME closes it. SYSTEM, KNOB 4: the **VERSION**. While HOME is held, white key 1 **OPEN**, key 3 **NEW**, key 5 **SAVE** |
 | FX held + a key | a punch-in effect while the key is held (27, white and black keys); KNOB FILTER, DUST, DUCK, TRK FILT; FADE shown top left; **FX held + HOME** locks the layer |
 | EDIT held | a key erases its notes (on the drums: its sound); KNOB SHIFT, LENGTH, TRANSPOSE; EDIT held + a black key (drums): **MUTE** mode, the white keys mute their sound (not saved) |
 | DRUMS grid | the **black keys** pick the sound, the **white keys** are the 16 steps of the page for that sound (silently). KNOB 1 SOUND, KNOB 2 STEP, KNOB 3 HIT, KNOB 4 LEVEL; OCT- / OCT+ the page; **OCT+ held** the hit's sheet: RATCHET, NUDGE, FILL, MOVE, COPY, DELETE |
 | NOTES | the keys write the step; KNOB STEP NOTE LEN FORCE; PRESETS the zoom (8 16 32 64 steps); **OCT+ held** the note's sheet: SLIDE NUDGE FILL MOVE COPY DELETE |
-| SEQ held | the track's SOUND / NOTE, DIV, SWING, LENGTH; a step held: that step (on the drums, KNOB 1 picks which sound of the step) |
+| SEQ held | the track's SOUND / NOTE, DIV, SWING, LENGTH; an empty step's key writes the last note played, **a set step's key clears it** (on a synth track with all its notes); a step held: that step (on the drums, KNOB 1 picks which sound of the step) |
 | REC | **tapped**: REC on or off; **held 2 s**: the track erased (EDIT + OCT- brings it back) |
 | Undo | EDIT held + OCT- (3 levels), OCT+ redoes |
 
@@ -172,7 +172,14 @@ power-on (SPEAKER LOWCUT ON: HOME > AUDIO).
 At power-on the **sloop logo** draws itself in (the dial, the hull, the mast, the two sails: the mainsail in five
 bands in the tracks' colours, then the word sloop), about 2.5 s. A button, a key or a knob stops it at once (and does
 what it usually does). No window with the name and the version follows: the version is in the menu (HOME held, SYSTEM, KNOB 4). A window shows at the
-start only when something asks for it (CORE 2: SILENT, SAFE START, SLOOP 2.8 IMPORTED).
+start only when something asks for it (2ND CORE OFF, SAFE START, SLOOP 2.8 IMPORTED).
+
+**One core or two (3.4.5).** The FM-1's chip has two cores, and SLOOP 3 shares the voices between them. On some FM-1s
+the second one now and then reads the memory wrong. SLOOP 3 checks it at each start and gives it up at the first sign,
+while it plays too: the sound goes on with one core (fewer voices at once in a heavy project), the screen says **2ND
+CORE STOPPED**, and HOME held > SYSTEM > **2ND CORE** goes to OFF and stays so. If the FM-1 restarts by itself while
+both are at work, it goes on with one as well. To give the second core another chance, turn 2ND CORE to ON: it starts
+at the next power-on.
 
 **On the TRACKS screen, HOME tapped: the visualiser**, full screen. **SELECT** changes the style (its name shows for a
 second; the last one is kept with the settings). **HOME** again, or any page button, closes it. The keys, PLAY, REC
