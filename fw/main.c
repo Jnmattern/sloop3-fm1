@@ -74,7 +74,7 @@
 #include "../hal/fm1/uart.h"
 #include "../hal/fm1/irq.h"
 
-#define VERSION "3.4.5"
+#define VERSION "3.4.6"
 /* COLD: a function of the interface, run from the flash window (fw/ram.ld .xtext); never called while the window is
  * off (a save's flash work: fw/main.c's loop runs only the sound, the panel and the flash then) */
 #ifdef HOST
@@ -547,9 +547,9 @@ static void job_voices(uint32_t arg) { (void)arg; snd_render_voices(&S, &busB, 1
 /* as SLOOP's menu has them: SCREEN and LIGHTS (KNOB ACCEL; LIGHTS, KEYS, NOTES), AUDIO (SPEAKER LOWCUT, USB AUDIO, USB
  * RATE, FILTER RESO), SEQ and SYSTEM (DRUM PREVIEW, 2ND CORE, MIDI LEARN CLEAR, HARDWARE CALIBRATION). Kept with the
  * projects (project_extra.home), taken at power-on only */
-enum { HS_ACCEL, HS_LIGHTS, HS_KEYS, HS_NOTES, HS_LOWCUT, HS_USB, HS_RATE, HS_RESO, HS_DPREV, HS_CORE2, HS_N };
-static uint8_t hs[HS_N] = { 1, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
-static const uint8_t HS_MAX[HS_N] = { 1, 3, 3, 1, 1, 1, 2, 10, 1, 1 };
+enum { HS_ACCEL, HS_LIGHTS, HS_KEYS, HS_NOTES, HS_LOWCUT, HS_USB, HS_RATE, HS_RESO, HS_DPREV, HS_CORE2, HS_MHOLD, HS_N };   /* (home[10] on is the calibration's: HS_MHOLD at home[79]) */
+static uint8_t hs[HS_N] = { 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0 };
+static const uint8_t HS_MAX[HS_N] = { 1, 3, 3, 1, 1, 1, 2, 10, 1, 1, 1 };
 static uint8_t cal_ok, cal_btn[14], cal_enc[7]; static int8_t cal_dir[7];   /* the calibration (panel_map) */
 static int home_sec, home_last = 1, home_key_used;     /* HOME held: the menu, sections 1..5 (the last one: home_last) */
 static uint32_t t_home;
@@ -1125,8 +1125,8 @@ static const char *const FORCE[5] = { "GHOST", "SOFT", "NORM", "HARD", "ACC" };
 #define HOME_NSEC 6
 static const char *const HOME_SEC[HOME_NSEC] = { "PROJECT", "SCREEN", "LIGHTS", "AUDIO", "SEQ", "SYSTEM" };
 static const int8_t HOME_ROW[HOME_NSEC][4] = { { -1, -1, -1, -1 }, { -4, HS_ACCEL, -1, -1 }, { HS_LIGHTS, HS_KEYS, HS_NOTES, -1 },
-                                       { HS_LOWCUT, HS_USB, HS_RATE, HS_RESO }, { HS_DPREV, -1, -1, -1 }, { HS_CORE2, -3, -2, -5 } };   /* (-5: the version, 3.4.0) */
-static const char *const HS_LABEL[HS_N] = { "KNOB ACCEL", "LIGHTS", "KEYS", "NOTES", "SPEAKER LOWCUT", "USB AUDIO", "USB RATE", "FILTER RESO", "DRUM PREVIEW", "2ND CORE" };
+                                       { HS_LOWCUT, HS_USB, HS_RATE, HS_RESO }, { HS_DPREV, HS_MHOLD, -1, -1 }, { HS_CORE2, -3, -2, -5 } };   /* (-5: the version, 3.4.0) */
+static const char *const HS_LABEL[HS_N] = { "KNOB ACCEL", "LIGHTS", "KEYS", "NOTES", "SPEAKER LOWCUT", "USB AUDIO", "USB RATE", "FILTER RESO", "DRUM PREVIEW", "2ND CORE", "MUTE HOLD" };
 COLD static const char *home_value(int i, char *b)
 {
     static const char *const LV[4] = { "OFF", "LOW", "MID", "HIGH" }, *const KY[4] = { "OFF", "C KEYS", "WHITE", "ALL" };
@@ -1970,7 +1970,8 @@ COLD static void proj_extra(project_extra *xp)
     x.midi[0] = MC.in; x.midi[1] = MC.sync; x.midi[2] = MC.out; x.midi[3] = MC.clk_out; x.midi[4] = MC.dmap;
     x.midi[5] = (uint8_t)(rec_mode | rec_keep << 1); x.midi[6] = rec_bars; x.midi[7] = rec_count;   /* (the REC screen's, kept with them; 3.3.6: bit 1 REC KEEP) */
     memset(x.home, 0xFF, sizeof x.home);
-    for (int i = 0; i < HS_N; i++) x.home[i] = hs[i];
+    for (int i = 0; i < HS_MHOLD; i++) x.home[i] = hs[i];
+    x.home[79] = hs[HS_MHOLD];                            /* (3.4.6) */
     for (int i = 0; i < 7; i++) x.tex[i] = S.tx[i];
     for (int i = 0; i < 4; i++) x.fxv[i] = fxv[i];
     x.tex[7] = 0;
@@ -2020,13 +2021,14 @@ COLD static void fm6_bank_poll(void)
 COLD static void home_apply(void)
 {
     S.lowcut = (uint8_t)(hs[HS_LOWCUT] ? 2 : 0); S.flt_q = 0.75f + 0.45f * (float)hs[HS_RESO];
-    S.usb_full = hs[HS_USB]; usb_audio_rate(hs[HS_RATE]);
+    S.usb_full = hs[HS_USB]; seq_mute_hold = hs[HS_MHOLD]; usb_audio_rate(hs[HS_RATE]);
 }
 static int home_had;                                  /* the settings came from a project (else: SLOOP's, at power-on) */
 COLD static void home_from(const uint8_t *h)
 {
     home_had = 1;
-    for (int i = 0; i < HS_N; i++) hs[i] = h[i] <= HS_MAX[i] ? h[i] : hs[i];
+    for (int i = 0; i < HS_MHOLD; i++) hs[i] = h[i] <= HS_MAX[i] ? h[i] : hs[i];
+    hs[HS_MHOLD] = h[79] == 1;
     if (h[40] <= 16) m_rmch = h[40];
     if (h[41] <= 16) m_fxch = h[41];
     if (h[42] >= 1 && h[42] <= 12) m_bend = h[42];

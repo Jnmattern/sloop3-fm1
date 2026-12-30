@@ -1399,6 +1399,31 @@ static void sc_issues345(void)
     click_mode = 1; wait_ms(23000);
     EXPECT(proj_used, "not saved");
 }
+/* 3.4.6 (asked for on YouTube): with the FM-1's own keys: GLO + a key mutes or solos, SAVE + a key changes the pattern:
+ * a mute ends with it (MUTE HOLD OFF), a solo stays; ON: the mute stays, kept after a power-off. Heard: the meters */
+static int heard(int t) { S.trk[t].meter = 0.0f; float m = 0.0f; for (int i = 0; i < 40; i++) { wait_ms(25); m = gb_maxf(m, S.trk[t].meter); } return m > 1e-4f; }
+static void go_pat(int p) { press(B_SAVE); wait_ms(60); tapkey(white_key[p]); release(B_SAVE); uint64_t t0 = tw_ns; while (Q.t[0].cur != p && tw_ns - t0 < 9000000000ull) wait_ms(5); EXPECT(Q.t[0].cur == p, "pattern %d not taken", p + 1); wait_ms(1500); }
+static void sc_mutes346(void)
+{
+    boot_wait(); splash_on = 0; new_project(0); scope_one = 0; seq_set_bpm(&Q, 200.0f); wait_ms(200);
+    for (int p = 0; p < 2; p++) { seq_queue(&Q, -1, p); wait_ms(60); for (int t = 0; t < 2; t++) for (int k = 0; k < 16; k += 2) seq_step_toggle(&Q, t, k, 48 + 12 * t, 110); commit_trk(0); commit_trk(1); ps_take(&PS, 0, p, &S.trk[0].patch, base[0], preset_of[0]); ps_take(&PS, 1, p, &S.trk[1].patch, base[1], preset_of[1]); }
+    seq_queue(&Q, -1, 0); wait_ms(100); tap(B_PLAY); wait_ms(600);
+    EXPECT(heard(0) && heard(1), "the tracks are not heard");
+    press(B_GLO); wait_ms(60); tapkey(white_key[0]); release(B_GLO); wait_ms(1500);
+    EXPECT(Q.t[0].mute && !heard(0) && heard(1), "GLO + key 1: not muted");
+    go_pat(1); EXPECT(!Q.t[0].mute && heard(0), "MUTE HOLD OFF: still muted in the other pattern");
+    press(B_GLO); wait_ms(60); tapkey(white_key[NTRK]); release(B_GLO); wait_ms(1500);
+    EXPECT(solo[0] && heard(0) && !heard(1), "GLO + key 6: not soloed");
+    go_pat(0); EXPECT(solo[0] && heard(0) && !heard(1), "the solo ended with the pattern");
+    go_pat(1); EXPECT(solo[0] && heard(0) && !heard(1), "the solo ended with the pattern (2)");
+    press(B_GLO); wait_ms(60); tapkey(white_key[NTRK]); release(B_GLO); wait_ms(300);
+    /* HOME held, SEQ, KNOB 2 */
+    hold(B_HOME, 900); while (home_sec != 4) { turn(ENC_SELECT, home_sec < 4 ? 1 : -1); wait_ms(80); } shot("mute-hold-off"); turn(ENC_KNOB2, 1); wait_ms(100); shot("mute-hold-on");
+    EXPECT(hs[HS_MHOLD] == 1 && seq_mute_hold == 1, "HOME > SEQ, KNOB 2: MUTE HOLD not ON"); tap(B_HOME); wait_ms(300);
+    press(B_GLO); wait_ms(60); tapkey(white_key[0]); release(B_GLO); wait_ms(600);
+    go_pat(0); EXPECT(Q.t[0].mute && !heard(0) && heard(1), "MUTE HOLD ON: the mute was lost");
+    tap(B_PLAY); wait_ms(300); save_project(1); wait_ms(4000); EXPECT(proj_used, "not saved");
+}
 /* 3.4.5: a project of 3.4.4 (no MIX_345 mark): a synth TRIMmed up by 31 dB and drums turned down to 15, to hear the
  * basses: brought back; saved and opened again: not a second time */
 static void sc_mix345(void)
@@ -3066,7 +3091,7 @@ static const struct { const char *name; void (*fn)(void); } SC[] = {
     { "freetake", sc_freetake }, { "drums285", sc_drums285 }, { "savestutter", sc_savestutter }, { "savepat", sc_savepat }, { "oversave", sc_oversave }, { "recsave", sc_recsave }, { "sections", sc_sections },
     { "boot", sc_boot }, { "reboot", sc_reboot }, { "sounds", sc_sounds }, { "ukit", sc_ukit }, { "pages", sc_pages }, { "record", sc_record },
     { "powercut", sc_powercut }, { "aftercut", sc_after_cut }, { "sample", sc_sample }, { "editor", sc_editor },
-    { "monkey", sc_monkey }, { "import", sc_import }, { "midi", sc_midi }, { "rescue", sc_rescue }, { "calib", sc_calib }, { "settings", sc_settings }, { "play", sc_play }, { "levels", sc_levels }, { "mixui", sc_mixui }, { "fx", sc_fx }, { "editor2", sc_editor2 }, { "serve", sc_serve }, { "vis", sc_vis }, { "banksave", sc_banksave }, { "punch", sc_punch }, { "film", sc_film }, { "inst", sc_inst }, { "lowend", sc_lowend }, { "tour", sc_tour }, { "saveproj", sc_saveproj }, { "selwalk", sc_selwalk }, { "punchsnd", sc_punchsnd }, { "midiimp", sc_midiimp }, { "arpall", sc_arpall }, { "chordrec", sc_chordrec }, { "songeng", sc_songeng }, { "midi2", sc_midi2 }, { "savecrackle", sc_savecrackle }, { "pagecost", sc_pagecost }, { "punchbig", sc_punchbig }, { "film2", sc_film2 }, { "bigproj", sc_bigproj }, { "bigcut", sc_bigcut }, { "punch2", sc_punch2 }, { "crumb", sc_crumb }, { "core2", sc_core2 }, { "issues345", sc_issues345 }, { "mix345", sc_mix345 }, { "saveload", sc_saveload }, { "nan", sc_nan } };
+    { "monkey", sc_monkey }, { "import", sc_import }, { "midi", sc_midi }, { "rescue", sc_rescue }, { "calib", sc_calib }, { "settings", sc_settings }, { "play", sc_play }, { "levels", sc_levels }, { "mixui", sc_mixui }, { "fx", sc_fx }, { "editor2", sc_editor2 }, { "serve", sc_serve }, { "vis", sc_vis }, { "banksave", sc_banksave }, { "punch", sc_punch }, { "film", sc_film }, { "inst", sc_inst }, { "lowend", sc_lowend }, { "tour", sc_tour }, { "saveproj", sc_saveproj }, { "selwalk", sc_selwalk }, { "punchsnd", sc_punchsnd }, { "midiimp", sc_midiimp }, { "arpall", sc_arpall }, { "chordrec", sc_chordrec }, { "songeng", sc_songeng }, { "midi2", sc_midi2 }, { "savecrackle", sc_savecrackle }, { "pagecost", sc_pagecost }, { "punchbig", sc_punchbig }, { "film2", sc_film2 }, { "bigproj", sc_bigproj }, { "bigcut", sc_bigcut }, { "punch2", sc_punch2 }, { "crumb", sc_crumb }, { "core2", sc_core2 }, { "issues345", sc_issues345 }, { "mix345", sc_mix345 }, { "mutes346", sc_mutes346 }, { "saveload", sc_saveload }, { "nan", sc_nan } };
 static void (*tw_sc)(void);
 static void *tw_script(void *arg)
 {

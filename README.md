@@ -24,6 +24,10 @@ m-bootloader)
 
 ## What's new
 
+**3.4.6: mutes as on SLOOP 2.8.** A muted track is heard again when it changes pattern; a solo stays from one pattern to
+the next. To keep the mutes through the changes: HOME held > SEQ > **MUTE HOLD** ON (KNOB 2). In a song, each line keeps
+its own mutes.
+
 **3.4.5: steadier, louder, and the tempo right.** The restarts some FM-1s had as soon as a note played come from their
 second core, which reads the memory wrong now and then: it is checked at each start and given up at the first sign, the
 sound going on with one core, as SLOOP 2.8 does (#40, #57). The synths and the basses play at SLOOP 2.8.5's
