@@ -24,6 +24,13 @@ m-bootloader)
 
 ## What's new
 
+**3.4.7: six things you reported.** REC goes on when you change track, on the new one, as on SLOOP 2.8 (GLO > REC >
+TRACK: STOP for the old way). The main screen says SONG when SONG is on, stopped too. **Each track has its own MIDI
+channel**, in and out: GLO > MIDI CH for the synths, GLO > DRUMS > CH for the drums, or the web editor's Settings (#66).
+The KEYS sounds are 5 dB louder, level with the others. Values no longer touch their labels or the screen's edge in the
+HOME menu, MIX, NOTES, DRUMS and KIT. Under 10 % of battery the output comes down by 6 dB and the buttons' glow goes, so
+that a tired cell sags less: plug in USB.
+
 **3.4.6: mutes as on SLOOP 2.8.** A muted track is heard again when it changes pattern; a solo stays from one pattern to
 the next. To keep the mutes through the changes: HOME held > SEQ > **MUTE HOLD** ON (KNOB 2). In a song, each line keeps
 its own mutes.
@@ -47,7 +54,7 @@ a heavy sound: the half came late, a crackle a quarter of a second apart. The sc
 (`seq_cells_get`), 10 to 20 times less work on every page. Checked in the twin, every page of a full project with a
 heavy sound: 37 late halves before (10 on the drums' grid), none after.
 
-If SLOOP 3 ever restarts by itself, **GLO > SYSTEM** (3/9) now shows the whole report until you power off, e.g.
+If SLOOP 3 ever restarts by itself, **GLO > SYSTEM** (3/10) now shows the whole report until you power off, e.g.
 "RESTART IN MIX/FX · ECHO · 3 MIN · CPU 97% · 24 V · R04": please paste it in an issue.
 
 **3.4.3: no more crackle when you save.** Saving made the whole project's bytes in one go, more than the sound's
