@@ -147,9 +147,10 @@ static double phrase(int i, double gain, FILE *raw, int full)
     return 10 * log10(sum / c) - 0.691;
 }
 /* where each kind of part sits (a drum kit's beat: -23): the basses a little over the rest, as 2.8.5 */
-/* Mute: the synth strip is 9 dB lower. Keep preset calibration relative to that strip. */
-static const double ROLE_LUFS[5] = { -28.0, -29.0, -28.0, -29.0, -29.0 };
-static double off_of(int i, double gain) { return phrase(i, gain, 0, 0) - ROLE_LUFS[role_of(gb_presets[i].name)]; }
+static const double ROLE_LUFS[5] = { -19.0, -20.0, -19.0, -20.0, -20.0 };
+/* (3.4.7: "the KEY bank ~7 dB under the others") the KEYS 5 dB over: set on chords of four notes, a melody on them came
+ * out 3.5 dB under the leads, 6 under SLOOP 2.8.5's */
+static double off_of(int i, double gain) { return phrase(i, gain, 0, 0) - ROLE_LUFS[role_of(gb_presets[i].name)] - (gb_presets[i].kind == K_KEYS ? 5.0 : 0.0); }
 static int cmp(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
 int main(int argc, char **argv)
 {

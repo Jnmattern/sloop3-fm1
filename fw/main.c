@@ -74,7 +74,7 @@
 #include "../hal/fm1/uart.h"
 #include "../hal/fm1/irq.h"
 
-#define VERSION "3.4.5"
+#define VERSION "3.4.7"
 /* COLD: a function of the interface, run from the flash window (fw/ram.ld .xtext); never called while the window is
  * off (a save's flash work: fw/main.c's loop runs only the sound, the panel and the flash then) */
 #ifdef HOST
@@ -210,7 +210,7 @@ enum { PG_TRACKS, PG_STEPS, PG_OSC, PG_FILTER, PG_VOICE, PG_ENV, PG_ENVDEST, PG_
        PG_LFO, PG_SEL, PG_ARP, PG_LFODEST, PG_MASTER, PG_PLAY, PG_ARP2, PG_FX2, PG_DSOUND, PG_SEL2, PG_MIDI, PG_MIDI2, PG_NOTES,
        PG_LFO3, PG_INS, PG_INSMIX, PG_SLC, PG_USER, PG_TEX1, PG_TEX2, PG_SONG2, PG_SND, PG_FX3, PG_GREC,
        /* (4.0, as SLOOP 2.8.5) */
-       PG_PAT, PG_AFLT, PG_VOICE2, PG_TFLT, PG_SYS, PG_GDRUM, PG_PRESETS, PG_SAVEPAT, PG_TOOLS, PG_PROJ, PG_NPG };
+       PG_PAT, PG_AFLT, PG_VOICE2, PG_TFLT, PG_SYS, PG_GDRUM, PG_PRESETS, PG_SAVEPAT, PG_TOOLS, PG_PROJ, PG_MIDICH, PG_NPG };
 /* (4.0) each button's pages, in SLOOP 2.8.5's order: tapped again, the next; SELECT, the previous / next (it stops at
  * the ends). PG_PLAY (3.x's PLUS) is gone: its values went where SLOOP 2.8.5 has them (GLMOD to VOICE, TYPE to
  * FILTER, DST to FX, TRIM to VOICE 2). (PG_PLAY PG_SONG PG_SND: kept, no button opens them) */
@@ -218,14 +218,14 @@ static const uint8_t GRP_EDIT[6] = { PG_OSC, PG_FILTER, PG_AFLT, PG_VOICE, PG_VO
                      GRP_FX[7] = { PG_FX, PG_TFLT, PG_SLC, PG_INS, PG_INSMIX, PG_FX2, PG_FX3 },
                      GRP_LFO[3] = { PG_LFO, PG_LFO3, PG_LFODEST }, GRP_ENV[2] = { PG_ENV, PG_ENVDEST },
                      GRP_SEL[2] = { PG_SEL, PG_SEL2 }, GRP_ARP[2] = { PG_ARP, PG_ARP2 },
-                     GRP_GLO[9] = { PG_GLOBAL, PG_MASTER, PG_SYS, PG_GDRUM, PG_TEX1, PG_TEX2, PG_MIDI, PG_MIDI2, PG_GREC },
+                     GRP_GLO[10] = { PG_GLOBAL, PG_MASTER, PG_SYS, PG_GDRUM, PG_TEX1, PG_TEX2, PG_MIDI, PG_MIDICH, PG_MIDI2, PG_GREC },
                      GRP_SAVE[4] = { PG_PRESETS, PG_USER, PG_SAVEPAT, PG_TOOLS },   /* (as SLOOP 2.8.5; 4.0.7: PROJECT only after SONG) */
                      GRP_SEQ[3] = { PG_NOTES, PG_PAT, PG_SONG2 },                    /* a synth track (SONG: a screen of its own) */
                      GRP_DSEQ[5] = { PG_STEPS, PG_KIT, PG_DSOUND, PG_PAT, PG_SONG2 };   /* the drums: GRID, KIT, SOUND, then PATTERN, SONG */
 static const char *const PG_NAME[PG_NPG] = { "TRACKS", "GRID", "", "", "VOICE", "ENV", "ENV DEST", "FX", "KIT", "GLOBAL", "SONG",
     "LFO", "SEL", "ARP", "LFO DEST", "MASTER", "PLUS", "ARP 2", "DLY", "SOUND", "SEL 2", "MIDI", "MIDI 2", "NOTES",
     "LFO 2", "INSERT", "INSERT 2", "SLICER", "USER", "TEXTURE", "TEXTURE 2", "SONG", "SOUNDS", "REV/CHO", "REC",
-    "PATTERN", "FILTER", "VOICE 2", "FILTER", "SYSTEM", "DRUMS", "PRESETS", "PATTERNS", "TOOLS", "PROJECT" };
+    "PATTERN", "FILTER", "VOICE 2", "FILTER", "SYSTEM", "DRUMS", "PRESETS", "PATTERNS", "TOOLS", "PROJECT", "MIDI CH" };
 /* the sound's pages (SLOOP's model, engine.h SP_*): EDIT 1/4 and 2/4 the engine's eight (its own names, engdesc.c),
  * 3/4 how it plays, 4/4 the rest; ENV, ENV DEST; LFO, its depths, its trigger */
 static const int8_t P_OSC[4] = { SP_E0, SP_E1, SP_E2, SP_E3 }, P_FLT[4] = { SP_E4, SP_E5, SP_E6, SP_E7 },
@@ -305,7 +305,7 @@ static int click_mode;                      /* 0 OFF, 1 REC (while a track recor
 /* the REC screen (REC armed, stopped), as SLOOP's: MODE (an empty project: LIBRE, a free take; TEMPO, at the tempo
  * set), BARS (the track's loop: 1, 2 or 4 bars), START (NOTE: the first note starts it; COUNT-IN: PLAY, a bar of
  * clicks, then it records), QUANT (the track's grid pull: ON, or OFF: as played). Kept as the MIDI settings are */
-static uint8_t rec_mode, rec_bars = 1, rec_count, rec_keep;   /* rec_bars: 1, 2, 4; rec_keep (3.3.6, GLO REC 6/6): a track changed while recording, the take goes on there (else REC stops) */
+static uint8_t rec_mode, rec_bars = 1, rec_count, rec_keep = 1;   /* (3.4.7: rec_keep on at first, as SLOOP 2.8.5: REC follows the track chosen) */ /* rec_bars: 1, 2, 4; rec_keep (3.3.6, GLO REC 6/6): a track changed while recording, the take goes on there (else REC stops) */
 static int countin, cin_trk; static uint32_t cin_ticks;     /* the count-in under way, its track, its ticks so far */
 static int project_empty(void);
 static const char *const CLICK_NAME[3] = { "OFF", "REC", "ON" };
@@ -416,6 +416,7 @@ static int arp_on(int t) { return t >= 0 && t < NTRK && !is_drum(t) && arpc[t].m
  * hal/fm1/uart.c). Every note the firmware starts goes through play_on / play_off: the keys' are sent with OUT
  * KEYS, the sequencer's, the arpeggiator's and the rolls' with OUT SEQ too; MIDI's own notes are never sent back */
 static midi_cfg MC;
+static uint8_t batt_low;                               /* (3.4.7) the battery nearly empty (batt_poll) */
 static int out_seq;                          /* (set while the rolls play: their notes count as the sequencer's) */
 static uint32_t midi_n;                      /* the messages come so far, USB and TRS (the screen) */
 static void midi_out(uint8_t a, uint8_t b, uint8_t c, int n)
@@ -432,7 +433,7 @@ static void out_note(gb_owner o, int t, int n, int vel, int on)
     if (is_drum(t)) n = midi_drum_out(n, MC.dmap);
     if (n < 0 || n > 127) return;
     vel = vel < 1 ? 1 : vel > 127 ? 127 : vel;
-    midi_out((uint8_t)((on ? 0x90 : 0x80) | midi_ch_of_track(t)), (uint8_t)n, (uint8_t)(on ? vel : 64), 3);
+    midi_out((uint8_t)((on ? 0x90 : 0x80) | MC.ch[t]), (uint8_t)n, (uint8_t)(on ? vel : 64), 3);
 }
 static void play_on(gb_owner o, int t, int n, float vel) { snd_note_on(&S, o, t, n, vel); out_note(o, t, n, (int)(vel * 127.0f + 0.5f), 1); }
 static void play_off(gb_owner o, int t, int n) { snd_note_off(&S, o, t, n); out_note(o, t, n, 0, 0); }
@@ -547,9 +548,9 @@ static void job_voices(uint32_t arg) { (void)arg; snd_render_voices(&S, &busB, 1
 /* as SLOOP's menu has them: SCREEN and LIGHTS (KNOB ACCEL; LIGHTS, KEYS, NOTES), AUDIO (SPEAKER LOWCUT, USB AUDIO, USB
  * RATE, FILTER RESO), SEQ and SYSTEM (DRUM PREVIEW, 2ND CORE, MIDI LEARN CLEAR, HARDWARE CALIBRATION). Kept with the
  * projects (project_extra.home), taken at power-on only */
-enum { HS_ACCEL, HS_LIGHTS, HS_KEYS, HS_NOTES, HS_LOWCUT, HS_USB, HS_RATE, HS_RESO, HS_DPREV, HS_CORE2, HS_N };
-static uint8_t hs[HS_N] = { 1, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
-static const uint8_t HS_MAX[HS_N] = { 1, 3, 3, 1, 1, 1, 2, 10, 1, 1 };
+enum { HS_ACCEL, HS_LIGHTS, HS_KEYS, HS_NOTES, HS_LOWCUT, HS_USB, HS_RATE, HS_RESO, HS_DPREV, HS_CORE2, HS_MHOLD, HS_N };   /* (home[10] on is the calibration's: HS_MHOLD at home[79]) */
+static uint8_t hs[HS_N] = { 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0 };
+static const uint8_t HS_MAX[HS_N] = { 1, 3, 3, 1, 1, 1, 2, 10, 1, 1, 1 };
 static uint8_t cal_ok, cal_btn[14], cal_enc[7]; static int8_t cal_dir[7];   /* the calibration (panel_map) */
 static int home_sec, home_last = 1, home_key_used;     /* HOME held: the menu, sections 1..5 (the last one: home_last) */
 static uint32_t t_home;
@@ -655,7 +656,10 @@ __attribute__((noinline)) static void render_block(int32_t *out)
     /* (4.0.9, issues #7 #11: "the bass distorts, through the speaker and the jack", "no low end") the DAC 6 dB below the
      * USB audio, as SLOOP 2.8.5 drove it (Q15 << 7: at most -6 dBFS): above that the FM-1's analog stage clips the loud
      * lows. The USB copy, taken before, stays whole */
-    for (int i = 0; i < 2 * GB_BLOCK; i++) out[i] >>= 1;
+    static int32_t bg = 256;                             /* (3.4.7: batt_low: 6 dB less, glided to) */
+    if (bg != (batt_low ? 128 : 256)) bg += batt_low ? -1 : 1;
+    if (bg == 256) for (int i = 0; i < 2 * GB_BLOCK; i++) out[i] >>= 1;
+    else for (int i = 0; i < 2 * GB_BLOCK; i++) out[i] = (out[i] >> 9) * bg;
     if (S.lowcut) {   /* (4.0.2, issue #11: "a hard low cut around 100 Hz") SPEAKER LOWCUT: the DAC's out only, after the
                        * USB audio has had its copy: a recording keeps its lows. Two one-pole high-passes (~110 Hz) */
         static float lc[4];
@@ -862,7 +866,7 @@ static int grp_of(int b, const uint8_t **l)  /* (4.0) a button's pages */
     case BTN_ENV: *l = GRP_ENV; return 2;
     case BTN_SEL: *l = GRP_SEL; return 2;
     case BTN_ARP: *l = GRP_ARP; return 2;
-    case BTN_GLO: *l = GRP_GLO; return 9;
+    case BTN_GLO: *l = GRP_GLO; return 10;
     case BTN_SAVE: *l = GRP_SAVE; return 4;
     case BTN_SEQ: if (is_drum(trk)) { *l = GRP_DSEQ; return 5; } *l = GRP_SEQ; return 3;
     default: *l = 0; return 0;
@@ -1125,8 +1129,8 @@ static const char *const FORCE[5] = { "GHOST", "SOFT", "NORM", "HARD", "ACC" };
 #define HOME_NSEC 6
 static const char *const HOME_SEC[HOME_NSEC] = { "PROJECT", "SCREEN", "LIGHTS", "AUDIO", "SEQ", "SYSTEM" };
 static const int8_t HOME_ROW[HOME_NSEC][4] = { { -1, -1, -1, -1 }, { -4, HS_ACCEL, -1, -1 }, { HS_LIGHTS, HS_KEYS, HS_NOTES, -1 },
-                                       { HS_LOWCUT, HS_USB, HS_RATE, HS_RESO }, { HS_DPREV, -1, -1, -1 }, { HS_CORE2, -3, -2, -5 } };   /* (-5: the version, 3.4.0) */
-static const char *const HS_LABEL[HS_N] = { "KNOB ACCEL", "LIGHTS", "KEYS", "NOTES", "SPEAKER LOWCUT", "USB AUDIO", "USB RATE", "FILTER RESO", "DRUM PREVIEW", "2ND CORE" };
+                                       { HS_LOWCUT, HS_USB, HS_RATE, HS_RESO }, { HS_DPREV, HS_MHOLD, -1, -1 }, { HS_CORE2, -3, -2, -5 } };   /* (-5: the version, 3.4.0) */
+static const char *const HS_LABEL[HS_N] = { "KNOB ACCEL", "LIGHTS", "KEYS", "NOTES", "SPEAKER LOWCUT", "USB AUDIO", "USB RATE", "FILTER RESO", "DRUM PREVIEW", "2ND CORE", "MUTE HOLD" };
 COLD static const char *home_value(int i, char *b)
 {
     static const char *const LV[4] = { "OFF", "LOW", "MID", "HIGH" }, *const KY[4] = { "OFF", "C KEYS", "WHITE", "ALL" };
@@ -1235,6 +1239,9 @@ COLD static void sb_view(ui_view *v)                    /* SOUNDS: the category,
  * 561 / 591: 3.6 / 3.8 / 4.0 V), smoothed; then the charge a Li-ion cell holds at that voltage (at rest: playing, it
  * reads a few % low), shown with 2 % of hysteresis */
 static int32_t batt_raw; static int8_t batt_pct = -1;
+/* (3.4.7: "below 10 % the display flickers and the audio crackles") a cell nearly empty sags with every loud peak, and the
+ * screen's light and the amplifier with it. Under 10 % on the battery the output comes down by 6 dB and the buttons' glow
+ * goes: less current; over 14 %, or a USB cable, as before. (A reading under 2.98 V is no cell at work: not believed) */
 COLD static int batt_of(int32_t raw)
 {
     static const uint16_t MV[12] = { 3300, 3400, 3500, 3600, 3650, 3700, 3750, 3800, 3900, 4000, 4100, 4200 };
@@ -1251,6 +1258,9 @@ COLD static void batt_poll(void)
     batt_raw = batt_raw ? batt_raw + (b - batt_raw) / 8 : b;
     int p = batt_of(batt_raw);
     if (batt_pct < 0 || p > batt_pct + 1 || p < batt_pct - 1) batt_pct = (int8_t)p;
+    int low = !usb_host_live() && batt_raw >= 440 && batt_pct < (batt_low ? 15 : 10);
+    if (low && !batt_low) say_bad("LOW BATTERY: QUIETER, PLUG IN USB");
+    batt_low = (uint8_t)low;
 }
 static uint32_t ft_us(void);
 static uint8_t hot_k = 255; static uint32_t t_hot;          /* (4.0) the knob turned last, when: its value white a moment */
@@ -1272,6 +1282,7 @@ COLD static void fill_view(ui_view *v)
     v->bpm = (uint16_t)(Q.bpm + 0.5f);
     v->octave = (int8_t)(is_drum(trk) ? 0 : oct); v->hot_k = (uint8_t)((uint32_t)(now - t_hot) < 1000000u * lsb ? hot_k : 255u);
     v->pat_badge = (int8_t)Q.t[trk].cur; v->pat_next = (uint8_t)(Q.t[trk].next != SEQ_NONE ? Q.t[trk].next : 255u);
+    v->song = (uint8_t)(Q.song_play != 0);
     v->locked = (uint8_t)(locked != 0); v->head_r[0] = 0; v->dpage = 0;
     { uint32_t lt = Q.song_play ? 0 : seq_loop_ticks(&Q); v->bar = (uint16_t)((lt ? Q.tick % lt : Q.tick) / SEQ_BAR + 1u); }   /* (4.0.9, issues #1 #5: the bar loops with the loop) */
     v->beat = (uint8_t)(Q.tick / (4 * SEQ_TPS) % 4u + 1u);
@@ -1522,7 +1533,7 @@ COLD static void fill_view(ui_view *v)
                 for (int i = 0; i < chain_n && p < v->sub + 30; i++) { if (i) p = put_s(p, "→"); p = put_u(p, chain[i] + 1u); }
                 *p = 0;
             }
-            else put_s(v->sub, scope_one ? "TAP: PATTERN · HOLD: SAVE · TRACK" : "TAP: PATTERN · HOLD: SAVE")[0] = 0;
+            else put_s(v->sub, scope_one ? "TAP: PLAY · TRACK" : "TAP: PLAY · ALL")[0] = 0;
             for (int i = 0; i < SEQ_NPAT; i++) {
                 *put_u(b, (uint32_t)i + 1) = 0;
                 if (i == k->cur) tile(v, i, b, T_ON, 0, TRK_COL[trk]);
@@ -1598,7 +1609,7 @@ COLD static void fill_view(ui_view *v)
             for (int i = 0; i < 4; i++) v->knob[i].dial = 0;
         } else {                                                /* EDIT: erase */
             put_s(v->title, "ERASE")[0] = 0;
-            put_s(v->sub, is_drum(trk) ? (Q.playing ? "KEY HELD: ERASES · BLACK KEY: MUTE" : "KEY: ITS SOUND OUT · BLACK KEY: MUTE") : Q.playing ? "KEY HELD: ERASES AS IT PASSES" : "KEY: ITS NOTE · THE WHOLE PATTERN")[0] = 0;
+            put_s(v->sub, is_drum(trk) ? (Q.playing ? "KEY HELD: ERASES · BLACK KEY: MUTE" : "KEY: ITS SOUND") : Q.playing ? "KEY HELD: ERASES AS IT PASSES" : "KEY: ITS NOTE")[0] = 0;
             for (int i = 0; i < 16; i++) {
                 int n = is_drum(trk) ? i : note_of_key(white_key[i]);
                 note_name(b, trk, n);
@@ -1770,6 +1781,10 @@ COLD static void fill_view(ui_view *v)
                 if (m_rmch) knob_n(v, 2, "REMOTE", m_rmch, m_rmch * 100 / 16); else knob(v, 2, "REMOTE", "OFF", 0, 0);
                 knob(v, 3, "CLOCK", MC.clk_out ? "OUT" : "OFF", MC.clk_out * 100, 0);
             }
+        } else if (pg == PG_MIDICH) {                         /* (3.4.7, issue #66) each synth's channel (the drums': GLO > DRUMS) */
+            v->page = UI_GENERIC;
+            static const char *const TN[4] = { "TRK 1", "TRK 2", "TRK 3", "TRK 4" };
+            for (int i = 0; i < 4; i++) knob_n(v, i, TN[i], MC.ch[POS[i]] + 1, MC.ch[POS[i]] * 100 / 15);
         } else if (pg == PG_GREC) {                           /* (3.3.6) REC: a track changed while recording; how a take starts */
             v->page = UI_GENERIC;
             knob(v, 0, "TRACK", rec_keep ? "KEEP" : "STOP", rec_keep * 100, 0);   /* (a track changed while recording: REC STOP or KEEP) */
@@ -1806,7 +1821,7 @@ COLD static void fill_view(ui_view *v)
             v->page = UI_GENERIC;
             int dt = 0; while (dt < NTRK - 1 && !is_drum(dt)) dt++;
             const gb_track *mk = &S.trk[dt];
-            knob(v, 0, "CH", "10", -1, 0);
+            knob_n(v, 0, "CH", MC.ch[dt] + 1, MC.ch[dt] * 100 / 15);
             knob_n(v, 1, "LVL", level_of(dt), level_of(dt));
             int rv = (int)(mk->send_rev.tgt * 100.0f + 0.5f), dl = (int)(mk->send_dly.tgt * 100.0f + 0.5f);
             knob_n(v, 2, "REV", rv, rv); knob_n(v, 3, "DLY", dl, dl);
@@ -1969,9 +1984,11 @@ COLD static void proj_extra(project_extra *xp)
         x.harm[t][3] = h ? h->chord : 0; x.harm[t][4] = (uint8_t)(64 + (h ? h->transpose : 0));
     }
     x.midi[0] = MC.in; x.midi[1] = MC.sync; x.midi[2] = MC.out; x.midi[3] = MC.clk_out; x.midi[4] = MC.dmap;
-    x.midi[5] = (uint8_t)(rec_mode | rec_keep << 1); x.midi[6] = rec_bars; x.midi[7] = rec_count;   /* (the REC screen's, kept with them; 3.3.6: bit 1 REC KEEP) */
+    for (int t = 0; t < 5; t++) x.midi[t] |= (uint8_t)((MC.ch[t] ^ midi_ch_of_track(t)) << 4);   /* (3.4.7: the channels, against where they start: 0 in an older file) */
+    x.midi[5] = (uint8_t)(rec_mode | rec_keep << 1 | 4u);   /* (bit 2, 3.4.7: chosen since REC follows the track) */ x.midi[6] = rec_bars; x.midi[7] = rec_count;   /* (the REC screen's, kept with them; 3.3.6: bit 1 REC KEEP) */
     memset(x.home, 0xFF, sizeof x.home);
-    for (int i = 0; i < HS_N; i++) x.home[i] = hs[i];
+    for (int i = 0; i < HS_MHOLD; i++) x.home[i] = hs[i];
+    x.home[79] = hs[HS_MHOLD];                            /* (3.4.6) */
     for (int i = 0; i < 7; i++) x.tex[i] = S.tx[i];
     for (int i = 0; i < 4; i++) x.fxv[i] = fxv[i];
     x.tex[7] = 0;
@@ -2021,13 +2038,14 @@ COLD static void fm6_bank_poll(void)
 COLD static void home_apply(void)
 {
     S.lowcut = (uint8_t)(hs[HS_LOWCUT] ? 2 : 0); S.flt_q = 0.75f + 0.45f * (float)hs[HS_RESO];
-    S.usb_full = hs[HS_USB]; usb_audio_rate(hs[HS_RATE]);
+    S.usb_full = hs[HS_USB]; seq_mute_hold = hs[HS_MHOLD]; usb_audio_rate(hs[HS_RATE]);
 }
 static int home_had;                                  /* the settings came from a project (else: SLOOP's, at power-on) */
 COLD static void home_from(const uint8_t *h)
 {
     home_had = 1;
-    for (int i = 0; i < HS_N; i++) hs[i] = h[i] <= HS_MAX[i] ? h[i] : hs[i];
+    for (int i = 0; i < HS_MHOLD; i++) hs[i] = h[i] <= HS_MAX[i] ? h[i] : hs[i];
+    hs[HS_MHOLD] = h[79] == 1;
     if (h[40] <= 16) m_rmch = h[40];
     if (h[41] <= 16) m_fxch = h[41];
     if (h[42] >= 1 && h[42] <= 12) m_bend = h[42];
@@ -2114,8 +2132,9 @@ COLD static void load_after(project_extra *xp)
         if (x.tex[0] != 0xFF) for (int i = 0; i < 7; i++) S.tx[i] = x.tex[i];   /* (TEXTURE: the project's) */
         { static const uint8_t FX0[4] = { 70, 90, 60, 40 }; for (int i = 0; i < 4; i++) fxv[i] = x.fxv[i] <= 127 ? x.fxv[i] : FX0[i]; fxv_apply(); }
         if (!midi_kept && x.midi[0] != 0xFF) {             /* the MIDI settings: the device's, taken at power-on only */
+            for (int t = 0; t < 5; t++) { MC.ch[t] = (uint8_t)((x.midi[t] >> 4) ^ midi_ch_of_track(t)); x.midi[t] &= 15u; }
             MC.in = x.midi[0]; MC.sync = x.midi[1]; MC.out = x.midi[2]; MC.clk_out = x.midi[3]; MC.dmap = x.midi[4];
-            rec_mode = (uint8_t)(x.midi[5] & 1u); rec_keep = (uint8_t)((x.midi[5] >> 1) & 1u); rec_bars = x.midi[6] == 2 || x.midi[6] == 4 ? x.midi[6] : 1; rec_count = x.midi[7] == 1;
+            rec_mode = (uint8_t)(x.midi[5] & 1u); rec_keep = (uint8_t)(!(x.midi[5] & 4u) || (x.midi[5] & 2u)); rec_bars = x.midi[6] == 2 || x.midi[6] == 4 ? x.midi[6] : 1; rec_count = x.midi[7] == 1;
             midi_cfg_check(&MC);
         }
         if (!midi_kept && x.home[0] != 0xFF) home_from(x.home);   /* the device's settings, as the MIDI's */
@@ -2658,6 +2677,19 @@ COLD static void select_track(int t)
     else p = put_s(b, "REC STOPPED · TRACK ");
     p = put_u(p, (uint32_t)POS[trk] + 1u); *p = 0; say(b);
 }
+/* (3.4.7, issue #66) track t's MIDI channel, 0..15: what sounds on the old one ends first */
+COLD static void ch_set(int t, int c)
+{
+    if (c < 0 || c > 15 || c == MC.ch[t]) return;
+    midi_all_off(-1);
+    if (MC.out != MIDI_OUT_OFF && usb_midi_ready()) midi_out((uint8_t)(0xB0 | MC.ch[t]), 123, 0, 3);
+    MC.ch[t] = (uint8_t)c;
+}
+COLD static void ch_turn(int t, int d)
+{
+    int c = MC.ch[t] + d; ch_set(t, c < 0 ? 0 : c > 15 ? 15 : c); t_input = time_ticks();
+    if (MC.in != MIDI_IN_TRACKS) say("FOR MIDI IN: SET IN TO TRACKS");
+}
 COLD static void midi_program(int t, int pc, int bank)
 {
     if (is_drum(t)) {
@@ -3084,6 +3116,7 @@ COLD static void ed_request(void)
             case 41: if (v < NDIV) dly_div = v; break;
             case 42: case 43: case 44: case 45: if (v <= 127) { fxv[id - 42] = (uint8_t)v; fxv_apply(); } break;
             case 46: rec_mode = (uint8_t)(v == 1); break; case 47: rec_bars = (uint8_t)(v == 2 || v == 4 ? v : 1); break; case 48: rec_count = (uint8_t)(v == 1); break; case 49: rec_keep = (uint8_t)(v == 1); break;
+            case 50: case 51: case 52: case 53: case 54: ch_set(id - 50, v - 1); break;   /* (3.4.7: a track's channel, 1..16) */
             default: break;
             }
             midi_cfg_check(&MC);
@@ -3095,7 +3128,8 @@ COLD static void ed_request(void)
         o[14] = rec_mode; o[15] = rec_bars; o[16] = rec_count; o[17] = (uint8_t)cal_ok; o[18] = (uint8_t)ml_count(); o[19] = HS_N;
         for (int i = 0; i < HS_N; i++) o[20 + i] = HS_MAX[i];
         o[20 + HS_N] = rec_keep;                              /* (3.3.6, after the maxima: GLO REC 6/6) */
-        ed_send(cmd, 32 + 20 + HS_N + 1); return;
+        for (int t = 0; t < 5; t++) o[21 + HS_N + t] = (uint8_t)(MC.ch[t] + 1);   /* (3.4.7) */
+        ed_send(cmd, 32 + 20 + HS_N + 1 + 5); return;
     }
     case ED_NAMES: {                                          /* lists: 0 the factory sounds, 1 the kits, 2 yours, 3 the kinds */
         if (n < 2) { ed_err(ED_ERR_BAD); return; }
@@ -3345,7 +3379,7 @@ COLD static void leds(void)
     if (hs[HS_NOTES] && !is_drum(trk)) for (int k = 0; k < 27; k++) if (key_nn[k]) led_(14 + k, 1);
     static const uint8_t GLOW[4] = { 5, 3, 6, 12 };
     glow_us = GLOW[hs[HS_LIGHTS] & 3]; panel_glow_us(glow_us);
-    if (hs[HS_LIGHTS]) {
+    if (hs[HS_LIGHTS] && !batt_low) {
         for (int b = 0; b < 14; b++) panel_glow(b);
         for (int k = 0; k < 27; k++) {
             int n = (53 + k) % 12, white = n == 0 || n == 2 || n == 4 || n == 5 || n == 7 || n == 9 || n == 11;
@@ -4517,6 +4551,7 @@ COLD static void encoders(void)
             if (e == ENC_PRESETS) choose_preset(d);
             continue;
         }
+        if (pg == PG_MIDICH) { if (kn >= 0 && kn < 4) ch_turn(POS[kn], d); if (e == ENC_PRESETS) choose_preset(d); continue; }
         if (pg == PG_GREC) {
             if (kn == 0) { rec_keep = (uint8_t)(d > 0); say(rec_keep ? "TRACK CHANGED: THE TAKE GOES ON THERE" : "TRACK CHANGED: REC STOPS"); }
             if (kn == 1) { rec_count = (uint8_t)(d > 0); say(rec_count ? "PLAY: A BAR OF CLICKS, THEN REC" : "YOUR FIRST NOTE STARTS IT"); }
@@ -4572,6 +4607,7 @@ COLD static void encoders(void)
         if (pg == PG_GDRUM) {                                  /* (4.0) GLO > DRUMS: CH, LVL, REV, DLY of the drum track */
             int dt = 0; while (dt < NTRK - 1 && !is_drum(dt)) dt++;
             gb_track *mk = &S.trk[dt];
+            if (kn == 0) ch_turn(dt, d);
             if (kn == 1) sm_set(&mk->level, clamp01(mk->level.tgt + 0.01f * (float)da));
             if (kn == 2) sm_set(&mk->send_rev, clamp01(mk->send_rev.tgt + 0.01f * (float)da));
             if (kn == 3) sm_set(&mk->send_dly, clamp01(mk->send_dly.tgt + 0.01f * (float)da));
